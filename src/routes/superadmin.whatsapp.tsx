@@ -71,6 +71,18 @@ function WhatsappPage() {
     mutationFn: () => apiRequest("/admin/whatsapp/disconnect",{method:"POST",body:{}}),
     onSuccess: () => { setPairingCode(null); void client.invalidateQueries({queryKey:["whatsapp","status"]}); },
   });
+  const resetAndConnect = useMutation({
+    mutationFn: async () => {
+      // 401/403 means the persisted credentials were rejected by WhatsApp.
+      // Clear them before asking Baileys to create a fresh QR session.
+      await apiRequest("/admin/whatsapp/disconnect",{method:"POST",body:{}});
+      return apiRequest("/admin/whatsapp/connect",{method:"POST",body:{}});
+    },
+    onSuccess: () => {
+      setPairingCode(null);
+      void client.invalidateQueries({queryKey:["whatsapp","status"]});
+    },
+  });
   const sync = useMutation({
     mutationFn: () => apiRequest<{groups_imported:number;contacts_imported:number;participants_skipped:number}>("/admin/whatsapp/sync",{method:"POST",body:{}}),
     onSuccess: (data) => { setSyncResult(data); void client.invalidateQueries({queryKey:["whatsapp","groups"]}); void client.invalidateQueries({queryKey:["admin","members"]}); void client.invalidateQueries({queryKey:["admin","dashboard"]}); },
@@ -78,10 +90,10 @@ function WhatsappPage() {
 
   const state = status.data?.state;
   const connected = Boolean(status.data?.connected);
-  const actionError = connect.error || pair.error || disconnect.error || sync.error;
-  const sessionActive = state === "connected" || state === "connecting" || state === "error";
+  const actionError = connect.error || pair.error || disconnect.error || resetAndConnect.error || sync.error;
+  const sessionActive = state === "connected" || state === "connecting" || state === "error" || state === "logged_out";
   const serviceUnavailable = state === "unavailable" || status.isError;
-  const statusLabel = status.isPending ? "A verificar" : serviceUnavailable ? "A verificar ligação" : connected ? "Ligado" : state === "connecting" ? "A ligar" : state === "error" ? "Erro" : "Desligado";
+  const statusLabel = status.isPending ? "A verificar" : serviceUnavailable ? "A verificar ligação" : connected ? "Ligado" : state === "connecting" ? "A ligar" : state === "logged_out" ? "Sessão recusada — precisa de nova associação" : state === "error" ? "Erro" : "Desligado";
   const pairingBusy = Boolean(status.data?.pairing_in_progress) || pair.isPending;
 
   return (
@@ -111,8 +123,8 @@ function WhatsappPage() {
           {connected && status.data?.community_is_admin === true && <p className="text-sm text-success">A conta ligada é administradora da Comunidade principal.</p>}
           {serviceUnavailable && <p className="text-sm text-muted-foreground">Não confunda falha temporária de comunicação com desconexão do WhatsApp. O painel não vai iniciar uma nova vinculação enquanto não conseguir consultar o estado real do serviço.</p>}
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => connect.mutate()} disabled={connected || state === "connecting" || connect.isPending || pair.isPending || status.isPending || serviceUnavailable}>
-              {connect.isPending ? <Loader2 className="animate-spin" /> : <QrCode />} {state === "connecting" ? "A aguardar leitura" : "Gerar QR Code"}
+            <Button onClick={() => state === "logged_out" ? resetAndConnect.mutate() : connect.mutate()} disabled={connected || state === "connecting" || connect.isPending || resetAndConnect.isPending || pair.isPending || status.isPending || serviceUnavailable}>
+              {connect.isPending || resetAndConnect.isPending ? <Loader2 className="animate-spin" /> : <QrCode />} {state === "connecting" ? "A aguardar leitura" : state === "logged_out" ? "Limpar sessão e gerar novo QR" : "Gerar QR Code"}
             </Button>
             <Button variant="outline" onClick={() => {
               if (window.confirm("Isto vai terminar a sessão WhatsApp actual e apagar apenas as credenciais locais para poderes ligar outro número. Queres continuar?")) disconnect.mutate();
@@ -126,7 +138,7 @@ function WhatsappPage() {
           <p className="text-sm text-muted-foreground">Introduza o número da conta WhatsApp com indicativo internacional, apenas dígitos. O código deve ser inserido em WhatsApp → Dispositivos associados → Associar com número de telefone.</p>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="244923000000" inputMode="numeric" aria-label="Número com indicativo" />
-            <Button variant="outline" onClick={() => pair.mutate()} disabled={pairingBusy || connected || serviceUnavailable || status.isPending || phone.replace(/\D/g,"").length < 8}>
+            <Button variant="outline" onClick={() => pair.mutate()} disabled={pairingBusy || connected || state === "logged_out" || serviceUnavailable || status.isPending || phone.replace(/\D/g,"").length < 8}>
               {pair.isPending ? <Loader2 className="animate-spin" /> : <Smartphone />} Gerar código
             </Button>
           </div>
