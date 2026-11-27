@@ -92,7 +92,10 @@ export async function baileysRequest(path, options = {}) {
     method,
     headers: { "x-api-key": API_KEY, ...(body ? { "content-type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(path === "/status" ? 7000 : 20000),
+    // Pairing-code requests can take longer while Baileys completes its
+    // phone-number registration handshake; avoid Netlify aborting the request
+    // at 20 seconds and surfacing an opaque HTTP 499.
+    signal: AbortSignal.timeout(path === "/status" ? 7000 : path === "/pairing-code" ? 45000 : 20000),
   });
   const text = await response.text();
   const payload = text ? (() => { try { return JSON.parse(text); } catch { return { message: text }; } })() : {};
