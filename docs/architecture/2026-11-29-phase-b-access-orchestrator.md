@@ -16,15 +16,16 @@ A arquitectura não deve tentar imitar uma pessoa, randomizar acções para ocul
 ### Princípios inegociáveis
 
 1. Uma inscrição nunca dispara uma operação WhatsApp síncrona.
-2. Uma sessão Baileys, um executor lógico e no máximo uma mutação em voo.
-3. `access_operations` é a fila durável existente; não criar uma segunda tabela de jobs.
-4. Nenhum estado de acesso é considerado concluído sem evidência WhatsApp verificável.
-5. A Comunidade principal é confirmada antes de qualquer subgrupo.
-6. Adições, remoções, convites e mensagens administrativas passam pelo mesmo controlo de sessão.
-7. Uma falha de rede ou timeout não prova que a operação falhou; reconciliar antes de repetir.
-8. Uma renovação válida, um pagamento em revisão e um número protegido bloqueiam a remoção.
-9. Sem rajadas de recuperação: depois de pausa/restart, retomar uma operação por vez.
-10. Nenhuma migration é criada antes de reconciliar integralmente o baseline remoto.
+2. A entrada é 100% automática após a espera na fila: o Superadmin acompanha e configura, mas não adiciona nem aprova manualmente cada membro.
+3. Uma sessão Baileys, um executor lógico e no máximo uma mutação em voo.
+4. `access_operations` é a fila durável existente; não criar uma segunda tabela de jobs.
+5. Nenhum estado de acesso é considerado concluído sem evidência WhatsApp verificável.
+6. A Comunidade principal é confirmada antes de qualquer subgrupo.
+7. Adições, remoções, convites e mensagens administrativas passam pelo mesmo controlo de sessão.
+8. Uma falha de rede ou timeout não prova que a operação falhou; reconciliar antes de repetir.
+9. Uma renovação válida, um pagamento em revisão e um número protegido bloqueiam a remoção.
+10. Sem rajadas de recuperação: depois de pausa/restart, retomar uma operação por vez.
+11. Nenhuma migration é criada antes de reconciliar integralmente o baseline remoto.
 
 ## 2. Arquitectura lógica proposta
 
@@ -135,7 +136,7 @@ O registo da inscrição deve ser rápido e independente da disponibilidade do W
 7. Confirmar cada subgrupo de forma independente.
 8. Só então apresentar a adesão completa como concluída.
 
-Se o WhatsApp devolver HTTP 200/202, isso é apenas aceitação técnica do pedido. O estado `joined` depende da confirmação real. Se a privacidade do membro exigir convite, registar o marcador de convite e aguardar aceitação; não reenviar convites repetidamente. O link individual de continuação retoma a mesma inscrição e a mesma chave idempotente.
+Se o WhatsApp devolver HTTP 200/202, isso é apenas aceitação técnica do pedido. O estado `joined` depende da confirmação real. **O comportamento normal é a adição directa automática pelo serviço Baileys**, preservando a experiência actual: depois de sair da fila, a operação adiciona o número à Comunidade e, quando o WhatsApp emitir a respectiva notificação nativa, a pessoa verá no WhatsApp que foi adicionada. O sistema não pede ao Superadmin para executar a inclusão, nem envia um link de convite como substituto normal. A aplicação não consegue forçar uma notificação nativa que o próprio WhatsApp não emita. Se a privacidade do membro impedir a adição directa, registar o marcador de convite e aguardar aceitação; não reenviar convites repetidamente. O link individual de continuação retoma a mesma inscrição e a mesma chave idempotente.
 
 ### 4.3 Início dos 30 dias
 
@@ -385,14 +386,45 @@ Passo obrigatório antes de DDL:
 - A remoção só é concluída após confirmação de ausência no snapshot real.
 - O histórico de auditoria permite reconstruir quem/que processo fez cada alteração.
 
-## 16. Infraestrutura observada e limites
+## 16. Painel operacional do Superadmin — requisitos obrigatórios
+
+O Superadmin deve conseguir acompanhar a fila sem se tornar executor manual. A operação de entrada continua automática e não depende de clique de aprovação individual.
+
+### Indicadores em tempo real
+
+- **Na fila:** operações elegíveis ainda não despachadas, discriminadas por Comunidade principal e subgrupos.
+- **Em processamento:** operação reclamada/enviada cuja confirmação ainda não chegou.
+- **Adicionados:** entradas confirmadas por evento/snapshot WhatsApp, nunca apenas por HTTP 200/202.
+- **Por adicionar:** inscrições válidas ainda pendentes, incluindo as que aguardam cooldown, ligação, reconciliação ou dependência da Comunidade principal.
+- **Com erro:** operações falhadas, com motivo, número de tentativas e próxima acção.
+- **Pausados:** fila suspensa por circuito aberto, rate-limit, desconexão ou falta de permissões.
+- **Remoções pendentes / concluídas / falhadas:** com as mesmas regras de confirmação real.
+- **Última actividade e próxima elegibilidade:** timestamps exactos da fila, sem inventar estimativas.
+
+### Lista operacional
+
+Cada linha deve mostrar membro, telefone parcialmente mascarado conforme permissões, Comunidade/grupo, tipo de operação, estado, posição/prioridade FIFO, tentativas, criado em, última tentativa, próxima elegibilidade, erro e acção recomendada.
+
+### Acções administrativas
+
+- Pausar/retomar a fila global (com confirmação e motivo).
+- Reprocessar operação falhada apenas depois de reconciliação e verificação de elegibilidade.
+- Abrir detalhes de auditoria.
+- Não disponibilizar botão “Adicionar agora” como caminho normal nem permitir bypass do mutex/circuit breaker.
+- Não permitir marcar manualmente uma pessoa como `joined`; apenas evento/snapshot verificado pode confirmar.
+
+### Fonte dos indicadores
+
+A fonte de verdade é `access_operations` + `group_memberships` + eventos/snapshots WhatsApp existentes. Os totais devem ser agregados no servidor/banco, sem depender dos primeiros 500 registos da listagem. A UI deve distinguir inscrições únicas de operações (uma inscrição pode gerar uma operação principal e várias de subgrupos).
+
+## 17. Infraestrutura observada e limites
 
 - Railway: serviço actual `Encontre-Bailyler-23`, uma réplica, sessão persistente em `/data`, deploy observado SUCCESS em 2026-11-27.
 - O serviço deve continuar a ser o único proprietário da sessão Baileys.
 - Netlify de produção ainda não está identificado de forma conclusiva na conta conectada; o proprietário publica manualmente. Não fazer deploy nem alterar variáveis nesta fase.
 - Não foram alterados dados do Supabase, migrations, schedules, sessão WhatsApp, volumes, variáveis ou deploys.
 
-## 17. Conclusão
+## 18. Conclusão
 
 A arquitectura recomendada é **uma fila durável existente (`access_operations`) + um coordenador de elegibilidade + um gateway serial no serviço Railway que já possui a sessão + confirmação por webhook/snapshot + circuit breaker global**.
 
