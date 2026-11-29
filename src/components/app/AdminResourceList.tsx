@@ -74,6 +74,7 @@ export function AdminResourceList({resource,title,description,columns}:{resource
   const rows=query.data?.data||[];
   const summary=query.data?.summary;
   const orchestrator=query.data?.orchestrator||{};
+  const coordinatorUnavailable=orchestrator.unavailable===true;
   const paused=orchestrator.paused===true||orchestrator.circuit_state==="open";
   const total=query.data?.meta?.total??rows.length;
   const lastPage=query.data?.meta?.last_page??1;
@@ -95,15 +96,17 @@ export function AdminResourceList({resource,title,description,columns}:{resource
         <div>
           <p className="font-medium text-foreground">Coordenador da sessão WhatsApp</p>
           <p className="text-sm text-muted-foreground">
-            Estado: {paused?"Pausado":orchestrator.circuit_state==="half_open"?"Retoma controlada":"Activo"}
+            Estado: {coordinatorUnavailable?"Indisponível":paused?"Pausado":orchestrator.circuit_state==="half_open"?"Retoma controlada":"Activo"}
             {typeof orchestrator.cooldown_until==="string"&&orchestrator.cooldown_until? " · Retoma prevista: "+displayValue("next_retry_at",orchestrator.cooldown_until):""}
           </p>
           {typeof orchestrator.circuit_reason==="string"&&orchestrator.circuit_reason&&<p className="mt-1 text-xs text-muted-foreground">Motivo: {orchestrator.circuit_reason}</p>}
           {typeof orchestrator.pause_reason==="string"&&orchestrator.pause_reason&&<p className="mt-1 text-xs text-muted-foreground">Pausa: {orchestrator.pause_reason}</p>}
+          {coordinatorUnavailable&&typeof orchestrator.error==="string"&&<p className="mt-1 text-xs text-destructive">Não foi possível consultar o serviço: {orchestrator.error}</p>}
+          {typeof orchestrator.queue_depth==="number"&&<p className="mt-1 text-xs text-muted-foreground">A aguardar no executor: {orchestrator.queue_depth} · Em execução: {orchestrator.mutation_in_flight===true?"Sim":"Não"}</p>}
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" disabled={controlMutation.isPending||paused} onClick={()=>controlMutation.mutate(true)}>Pausar fila</Button>
-          <Button disabled={controlMutation.isPending||!paused} onClick={()=>controlMutation.mutate(false)}>Retomar fila</Button>
+          <Button variant="outline" disabled={controlMutation.isPending||paused||coordinatorUnavailable} onClick={()=>controlMutation.mutate(true)}>Pausar fila</Button>
+          <Button disabled={controlMutation.isPending||!paused||coordinatorUnavailable} onClick={()=>controlMutation.mutate(false)}>Retomar fila</Button>
         </div>
       </div>
       {controlMutation.isError&&<p className="text-sm text-destructive">{describeApiError(controlMutation.error)}</p>}
