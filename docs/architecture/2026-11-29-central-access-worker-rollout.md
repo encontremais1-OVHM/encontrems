@@ -1,6 +1,6 @@
 # Encontre+ — Cutover para o Worker FIFO central no Railway
 
-**Estado em 29-11-2026:** migration `20261129180533_central_whatsapp_access_worker` aplicada e validada na produção; PRs de código ainda aguardam merge/deploy.
+**Estado em 29-11-2026:** migrations `20261129180533_central_whatsapp_access_worker` e `20261129180738_cutover_access_operations_to_railway_worker` aplicadas na produção; PRs integrados; worker Railway ativo.
 
 ## Arquitetura alvo
 
@@ -55,17 +55,16 @@
 - Estado da fila observado na última leitura: 24 add canceladas, 9 add falhadas, 13 add concluídas, 1 remoção concluída; sem operações pendentes na consulta.
 - Serviço Railway: uma réplica configurada, volume persistente `/data`, último deploy consultado em SUCCESS.
 - Migration de leases/RPCs aplicada na produção e confirmada no histórico remoto.
-- O worker Railway ainda não foi ativado; os cron jobs antigos permanecem ativos.
+- Worker Railway ativo, polling a cada 10 segundos; sessão Baileys reconectada após o deploy.
+- Cron SQL de 10 segundos desativado; dispatchers diretos desativados; cron de remoções de 5 minutos mantido.
 
 ## Sequência segura de rollout
 
-1. Migration aplicada na produção e validada por leitura do histórico, colunas e permissões.
-2. Integrar o PR #9 na branch Railway de produção e deixar o worker desligado durante o primeiro deploy.
-3. Verificar deploy, `/health`, `/v1/access/orchestrator` e `/v1/access/worker`.
-4. Fazer cutover coordenado dos cron/dispatchers antigos, preservando o produtor de remoções de 5 minutos.
-5. Ativar o worker Railway e validar que está a reclamar a fila sem concorrência.
-6. Testar com número e grupo de teste: add da Comunidade principal, confirmação, add de subgrupo, remoção, falha temporária, rate-limit/circuit breaker, falta de confirmação e recuperação após restart.
-7. Só declarar a etapa concluída depois de verificar a lista real de participantes e os estados no Supabase.
+1. Migration de leases/RPCs aplicada e validada na produção.
+2. PR #9 integrado; Railway deploy SUCCESS e worker ativado com polling 10.000 ms.
+3. Cutover Supabase aplicado: cron SQL de 10 segundos removido, dispatchers diretos desativados e cron de remoções de 5 minutos preservado.
+4. Bloqueio global Supabase consultado e livre; fila sem operações pendentes na última verificação.
+5. Teste real com número e grupo de teste ainda pendente: add principal, confirmação, subgrupos, remoção, falha temporária, rate-limit/circuit breaker, ausência de confirmação e recuperação após restart.
 
 ## Rollback
 
