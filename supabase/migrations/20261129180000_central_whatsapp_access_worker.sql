@@ -1,6 +1,21 @@
 -- Encontre+ Access Orchestrator: durable worker leases and verified removal confirmation.
 -- This migration is additive. It does not disable existing dispatchers or cron jobs.
 
+
+-- One global lease protects the single Baileys session even if Railway is
+-- accidentally scaled to more than one replica.
+create table if not exists public.whatsapp_access_worker_lock (
+  id boolean primary key default true check (id = true),
+  locked_by text,
+  locked_at timestamptz,
+  lease_expires_at timestamptz,
+  lease_token uuid
+);
+insert into public.whatsapp_access_worker_lock(id) values (true)
+on conflict (id) do nothing;
+alter table public.whatsapp_access_worker_lock enable row level security;
+revoke all on public.whatsapp_access_worker_lock from public, anon, authenticated;
+
 alter table public.access_operations
   add column if not exists locked_by text,
   add column if not exists locked_at timestamptz,
@@ -26,6 +41,8 @@ set search_path = ''
 as $function$
 declare
   v_claimed record;
+  v_global_token uuid;
+  v_global_lock record;
 begin
   -- Stop exhausted operations instead of leaving them permanently eligible.
   update public.access_operations
@@ -61,6 +78,25 @@ begin
   if p_lease_seconds < 30 or p_lease_seconds > 900 then
     raise exception 'invalid_lease_seconds';
   end if;
+
+  select * into v_global_lock
+  from public.whatsapp_access_worker_lock
+  where id = true
+  for update;
+
+  if v_global_lock.locked_by is not null
+     and v_global_lock.lease_expires_at is not null
+     and v_global_lock.lease_expires_at > pg_catalog.now() then
+    return null;
+  end if;
+
+  v_global_token := pg_catalog.gen_random_uuid();
+  update public.whatsapp_access_worker_lock
+  set locked_by = p_worker_id,
+      locked_at = pg_catalog.now(),
+      lease_expires_at = pg_catalog.now() + pg_catalog.make_interval(secs => p_lease_seconds),
+      lease_token = v_global_token
+  where id = true;
 
   with candidate as (
     select ao.id
@@ -128,7 +164,7 @@ begin
         locked_by = p_worker_id,
         locked_at = pg_catalog.now(),
         lease_expires_at = pg_catalog.now() + pg_catalog.make_interval(secs => p_lease_seconds),
-        lease_token = extensions.gen_random_uuid(),
+        lease_token = v_global_token,
         updated_at = pg_catalog.now()
     from candidate c
     where ao.id = c.id
@@ -157,6 +193,9 @@ begin
   join public.members m on m.id = c.member_id;
 
   if not found then
+    update public.whatsapp_access_worker_lock
+    set locked_by = null, locked_at = null, lease_expires_at = null, lease_token = null
+    where id = true and locked_by = p_worker_id and lease_token = v_global_token;
     return null;
   end if;
 
@@ -212,12 +251,21 @@ begin
   -- A confirmation webhook may finish the operation while the HTTP request is
   -- still returning. Treat that race as success, never as a stale retry.
   if v_op.status in ('succeeded', 'cancelled') then
+    update public.whatsapp_access_worker_lock
+    set locked_by = null, locked_at = null, lease_expires_at = null, lease_token = null
+    where id = true and locked_by = p_worker_id and lease_token = p_lease_token;
     return pg_catalog.jsonb_build_object('ok', true, 'already_finalized', true, 'status', v_op.status);
   end if;
 
   if v_op.status <> 'processing'
      or v_op.locked_by is distinct from p_worker_id
-     or v_op.lease_token is distinct from p_lease_token then
+     or v_op.lease_token is distinct from p_lease_token
+     or not exists (
+       select 1 from public.whatsapp_access_worker_lock l
+       where l.id = true and l.locked_by = p_worker_id
+         and l.lease_token = p_lease_token
+         and l.lease_expires_at > pg_catalog.now()
+     ) then
     raise exception 'stale_access_operation_lease';
   end if;
 
@@ -264,6 +312,10 @@ begin
         and status in ('pending_invitation', 'invited');
     end if;
   end if;
+
+  update public.whatsapp_access_worker_lock
+  set locked_by = null, locked_at = null, lease_expires_at = null, lease_token = null
+  where id = true and locked_by = p_worker_id and lease_token = p_lease_token;
 
   return pg_catalog.jsonb_build_object('ok', true, 'status', case
     when p_outcome = 'dispatched' then 'processing'
