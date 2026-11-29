@@ -139,6 +139,39 @@ export default async () => {
       continue;
     }
 
+    // Do not revoke a member while a renewal payment is initiated, pending,
+    // or under review. There is no authoritative checkout-expiry field in the
+    // current provider contract, so keep the operation pending instead of
+    // inventing a payment TTL.
+    const currentSubscriptions = group?.community_id
+      ? await db("subscriptions?select=id,status&member_id=eq." + operation.member_id + "&community_id=eq." + group.community_id + "&order=created_at.desc&limit=1")
+      : [];
+    const currentSubscription = currentSubscriptions[0];
+    const pendingRenewalPayments = currentSubscription
+      ? await db("payments?select=id,status,created_at&subscription_id=eq." + currentSubscription.id + "&payment_type=eq.renewal&status=in.(initiated,pending,under_review)&order=created_at.desc&limit=20")
+      : [];
+    if (pendingRenewalPayments.length) {
+      await db("access_operations?id=eq." + operation.id, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status: "retry_pending",
+          last_error: "Remoção protegida: existe um pagamento de renovação pendente ou em análise. A operação será reavaliada após a decisão do pagamento.",
+          next_retry_at: iso(new Date(now.getTime() + 30 * 60_000)),
+          updated_at: nowIso,
+        }),
+        headers: { Prefer: "return=minimal" },
+      });
+      if (membership.status === "removal_pending") {
+        await db("group_memberships?id=eq." + membership.id, {
+          method: "PATCH",
+          body: JSON.stringify({ status: "joined", updated_at: nowIso }),
+          headers: { Prefer: "return=minimal" },
+        });
+      }
+      pending++;
+      continue;
+    }
+
     const participant = String(membership.external_participant_id || (phone ? phone + "@s.whatsapp.net" : ""));
     if (!/^\d+@s\.whatsapp\.net$/.test(participant)) {
       await db("access_operations?id=eq." + operation.id, {
@@ -178,6 +211,22 @@ export default async () => {
       body: JSON.stringify({ status: "processing", attempts: attempt, next_retry_at: null, updated_at: nowIso }),
       headers: { Prefer: "return=minimal" },
     });
+
+    try {
+      await db("audit_logs", {
+        method: "POST",
+        body: JSON.stringify([{
+          member_id: operation.member_id,
+          action: "whatsapp.access_operation_attempted",
+          entity_type: "access_operation",
+          entity_id: operation.id,
+          new_values: { operation_type: "remove", attempt, whatsapp_group_id: group.id, executor: "netlify_manual_removals" },
+        }]),
+        headers: { Prefer: "return=minimal" },
+      });
+    } catch (auditError) {
+      console.warn("Could not write WhatsApp manual-removal attempt audit log:", auditError instanceof Error ? auditError.message : "unknown");
+    }
 
     try {
       const endpoint = group.group_type === "community"

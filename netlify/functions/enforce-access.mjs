@@ -121,18 +121,21 @@ async function syncConfirmedWhatsAppParticipants(nowIso) {
     if (accessEndTime >= Date.now()) subscriptionByMemberCommunity.set(subscription.member_id + ":" + subscription.community_id, subscription);
   }
   const membershipByKey = new Map(memberships.map((membership) => [membership.member_id + ":" + membership.whatsapp_group_id, membership]));
-  const groupResults = await Promise.all(groups.filter((group) => group.external_group_id).map(async (group) => {
+  // Read participant snapshots sequentially too: parallel metadata lookups
+  // can trip WhatsApp rate limits while the mutation queue is active.
+  const groupResults = [];
+  for (const group of groups.filter((item) => item.external_group_id)) {
     const endpoint = group.group_type === "community"
       ? "/communities/" + encodeURIComponent(group.external_group_id) + "/participants"
       : "/groups/" + encodeURIComponent(group.external_group_id) + "/participants";
     try {
       const result = await bridge(endpoint);
-      return { group, participants: result.participants || [] };
+      groupResults.push({ group, participants: result.participants || [] });
     } catch (error) {
       console.warn("WhatsApp participant sync skipped for one group:", error instanceof Error ? error.message : "unknown");
-      return null;
+      groupResults.push(null);
     }
-  }));
+  }
 
   const rowsToConfirm = [];
   const rowsToRemove = [];
@@ -244,7 +247,7 @@ async function processPendingRemovals(nowIso) {
   let cancelled = 0;
   const touchedSubscriptions = new Map();
 
-  for (const operation of due.slice(0, 3)) {
+  for (const operation of due.slice(0, 1)) {
     const group = groupById.get(operation.whatsapp_group_id);
     const member = memberById.get(operation.member_id);
     const membership = membershipByKey.get(operation.member_id + ":" + operation.whatsapp_group_id);
@@ -279,6 +282,33 @@ async function processPendingRemovals(nowIso) {
       Number.isFinite(storedGraceEnd) ? storedGraceEnd : Number.NEGATIVE_INFINITY,
       Number.isFinite(calculatedGraceEnd) ? calculatedGraceEnd : Number.NEGATIVE_INFINITY,
     );
+
+    // A renewal intent or payment under review protects access until the
+    // provider/admin resolves it. The current provider contract exposes no
+    // checkout-expiry field, so do not guess a TTL and risk removing a payer.
+    const pendingRenewalPayments = await db("payments?select=id,status,created_at&subscription_id=eq." + subscription.id + "&payment_type=eq.renewal&status=in.(initiated,pending,under_review)&order=created_at.desc&limit=20");
+    if (pendingRenewalPayments.length) {
+      await db("access_operations?id=eq." + operation.id, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status: "retry_pending",
+          last_error: "Remoção protegida: existe um pagamento de renovação pendente ou em análise. A operação será reavaliada após a decisão do pagamento.",
+          next_retry_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+          updated_at: nowIso,
+        }),
+        headers: { Prefer: "return=minimal" },
+      });
+      if (membership.status === "removal_pending") {
+        await db("group_memberships?id=eq." + membership.id, {
+          method: "PATCH",
+          body: JSON.stringify({ status: "joined", updated_at: nowIso }),
+          headers: { Prefer: "return=minimal" },
+        });
+        membership.status = "joined";
+      }
+      pending++;
+      continue;
+    }
 
     if (["active", "grace_period"].includes(subscription.status) && cutoff > Date.now()) {
       await db("access_operations?id=eq." + operation.id, {
@@ -336,6 +366,21 @@ async function processPendingRemovals(nowIso) {
       headers: { Prefer: "return=minimal" },
     });
     attempted++;
+    try {
+      await db("audit_logs", {
+        method: "POST",
+        body: JSON.stringify([{
+          member_id: operation.member_id,
+          action: "whatsapp.access_operation_attempted",
+          entity_type: "access_operation",
+          entity_id: operation.id,
+          new_values: { operation_type: "remove", attempt: attempts, whatsapp_group_id: group.id, executor: "netlify_enforce_access" },
+        }]),
+        headers: { Prefer: "return=minimal" },
+      });
+    } catch (auditError) {
+      console.warn("Could not write WhatsApp removal attempt audit log:", auditError instanceof Error ? auditError.message : "unknown");
+    }
 
     try {
       const endpointBase = (group.group_type === "community" ? "/communities/" : "/groups/") + encodeURIComponent(group.external_group_id) + "/participants";

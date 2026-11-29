@@ -29,6 +29,8 @@ function normalizePath(path) {
   if (pathname === "/status") return { path: "/session", method: "GET" };
   if (pathname === "/community") return { path: "/community", method: "GET" };
   if (pathname === "/community/diagnostics") return { path: "/community/diagnostics", method: "GET" };
+  if (pathname === "/access/orchestrator") return { path: "/access/orchestrator", method: "GET" };
+  if (pathname === "/access/orchestrator/pause") return { path: "/access/orchestrator/pause", method: "POST" };
   if (pathname === "/connect") return { path: "/session/connect", method: "POST" };
   if (pathname === "/qr") return { path: "/session/qr", method: "GET" };
   if (pathname === "/pairing-code") return { path: "/session/pairing-code", method: "POST" };

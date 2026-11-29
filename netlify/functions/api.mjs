@@ -40,6 +40,23 @@ async function sb(path, init = {}) {
   return data;
 }
 
+async function sbCount(path) {
+  if (!SUPABASE_URL || !SERVICE_KEY) throw new Error("Supabase server configuration is incomplete.");
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    method: "HEAD",
+    headers: {
+      apikey: SERVICE_KEY,
+      authorization: `Bearer ${SERVICE_KEY}`,
+      Prefer: "count=exact",
+      Range: "0-0",
+    },
+  });
+  if (!response.ok) throw new Error(`Supabase count query failed (${response.status}).`);
+  const contentRange = response.headers.get("content-range") || "";
+  const total = Number(contentRange.split("/").pop());
+  return Number.isFinite(total) ? total : 0;
+}
+
 async function requireSuperAdmin(request) {
   const auth = request.headers.get("authorization") || "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
@@ -207,7 +224,7 @@ async function publicInterests() {
   return {data:rows};
 }
 
-async function adminResource(resource) {
+async function adminResource(resource, q = {}) {
   if (resource === "subscriptions") {
     const [rows,members,communities,plans] = await Promise.all([
       sb("subscriptions?select=id,member_id,community_id,plan_id,status,starts_at,expires_at,grace_ends_at,created_at&order=created_at.desc&limit=500"),
@@ -244,16 +261,52 @@ async function adminResource(resource) {
     }))};
   }
   if (resource === "access") {
-    const [rows,members,groups] = await Promise.all([
-      sb("access_operations?select=id,member_id,whatsapp_group_id,operation_type,status,attempts,last_error,created_at,executed_at,next_retry_at&order=created_at.desc&limit=500"),
+    const page = Math.max(1, Math.floor(Number(q.page || 1)) || 1);
+    const perPage = Math.min(100, Math.max(10, Math.floor(Number(q.per_page || 50)) || 50));
+    const offset = (page - 1) * perPage;
+    const [rows,members,groups,total,addQueued,addProcessing,addConfirmed,addFailed,removeQueued,removeProcessing,removeCompleted,removeFailed,verifyPending,verifyProcessing,orchestrator] = await Promise.all([
+      sb("access_operations?select=id,member_id,whatsapp_group_id,operation_type,status,attempts,last_error,external_operation_id,created_at,updated_at,executed_at,next_retry_at&order=created_at.desc&limit=" + perPage + "&offset=" + offset),
       sb("members?select=id,full_name,phone_e164,phone"),
       sb("whatsapp_groups?select=id,name"),
+      sbCount("access_operations?select=id"),
+      sbCount("access_operations?select=id&operation_type=eq.add&status=in.(queued,retry_pending)"),
+      sbCount("access_operations?select=id&operation_type=eq.add&status=eq.processing"),
+      sbCount("access_operations?select=id&operation_type=eq.add&status=eq.succeeded"),
+      sbCount("access_operations?select=id&operation_type=eq.add&status=eq.failed"),
+      sbCount("access_operations?select=id&operation_type=eq.remove&status=in.(queued,retry_pending)"),
+      sbCount("access_operations?select=id&operation_type=eq.remove&status=eq.processing"),
+      sbCount("access_operations?select=id&operation_type=eq.remove&status=eq.succeeded"),
+      sbCount("access_operations?select=id&operation_type=eq.remove&status=eq.failed"),
+      sbCount("access_operations?select=id&operation_type=eq.verify&status=in.(queued,retry_pending)"),
+      sbCount("access_operations?select=id&operation_type=eq.verify&status=eq.processing"),
+      bridge("/access/orchestrator").catch((error) => ({ unavailable: true, error: error instanceof Error ? error.message : "Coordenador indisponível." })),
     ]);
-    return {data:rows.map((op)=>({
-      ...op,member_name:members.find((m)=>m.id===op.member_id)?.full_name || "—",
-      phone:members.find((m)=>m.id===op.member_id)?.phone_e164 || members.find((m)=>m.id===op.member_id)?.phone || "—",
-      group_name:groups.find((g)=>g.id===op.whatsapp_group_id)?.name || "—",
-    }))};
+    const control = orchestrator?.data || orchestrator || {};
+    const summary = {
+      total_operations: total,
+      queued: addQueued + removeQueued + verifyPending,
+      processing: addProcessing + removeProcessing + verifyProcessing,
+      additions_confirmed: addConfirmed,
+      additions_pending: addQueued,
+      additions_failed: addFailed,
+      removals_pending: removeQueued,
+      removals_processing: removeProcessing,
+      removals_completed: removeCompleted,
+      removals_failed: removeFailed,
+      failures: addFailed + removeFailed,
+      paused: control.paused === true || control.circuit_state === "open",
+    };
+    return {
+      data: rows.map((op) => ({
+        ...op,
+        member_name: members.find((m) => m.id === op.member_id)?.full_name || "—",
+        phone: members.find((m) => m.id === op.member_id)?.phone_e164 || members.find((m) => m.id === op.member_id)?.phone || "—",
+        group_name: groups.find((g) => g.id === op.whatsapp_group_id)?.name || "—",
+      })),
+      meta: { page, per_page: perPage, total, last_page: Math.max(1, Math.ceil(total / perPage)) },
+      summary,
+      orchestrator: control,
+    };
   }
   if (resource === "registrations") {
     const [members,subscriptions,memberships,groups,communities] = await Promise.all([
@@ -1123,8 +1176,26 @@ export default async (request) => {
       return json(result.status, result.body);
     }
     if (path === "/admin/dashboard" && method === "GET") return json(200,await adminDashboard());
+    if (path === "/admin/access/orchestrator" && method === "GET") {
+      try { return json(200, await bridge("/access/orchestrator")); }
+      catch (error) { return json(503, { message: error instanceof Error ? error.message : "Coordenador WhatsApp indisponível." }); }
+    }
+    if (path === "/admin/access/orchestrator" && method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      if (typeof body.paused !== "boolean") return json(422, { message: "Indique se pretende pausar ou retomar a fila." });
+      try {
+        const result = await bridge("/access/orchestrator/pause", "POST", {
+          paused: body.paused,
+          reason: String(body.reason || (body.paused ? "Pausa solicitada no Superadmin" : "")).slice(0, 300),
+        });
+        await writeAudit(user, body.paused ? "access.orchestrator_paused" : "access.orchestrator_resumed", "whatsapp_access_orchestrator", "global", null, result?.data || result);
+        return json(200, { message: body.paused ? "Fila WhatsApp pausada. As inscrições continuam a ser recebidas." : "Fila WhatsApp retomada.", data: result?.data || result });
+      } catch (error) {
+        return json(503, { message: error instanceof Error ? error.message : "Não foi possível alterar o estado do coordenador." });
+      }
+    }
     const resourceMatch = path.match(/^\/admin\/resources\/(subscriptions|audit|communities|access|registrations|notifications|plans|users|reports)$/);
-    if (resourceMatch && method === "GET") return json(200,await adminResource(resourceMatch[1]));
+    if (resourceMatch && method === "GET") return json(200,await adminResource(resourceMatch[1],q));
     const manualRemove = path.match(/^\/admin\/members\/([0-9a-f-]{36})\/remove$/i);
     if (manualRemove && method === "POST") {
       const memberId = manualRemove[1];
