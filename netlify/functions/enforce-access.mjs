@@ -366,6 +366,21 @@ async function processPendingRemovals(nowIso) {
       headers: { Prefer: "return=minimal" },
     });
     attempted++;
+    try {
+      await db("audit_logs", {
+        method: "POST",
+        body: JSON.stringify([{
+          member_id: operation.member_id,
+          action: "whatsapp.access_operation_attempted",
+          entity_type: "access_operation",
+          entity_id: operation.id,
+          new_values: { operation_type: "remove", attempt: attempts, whatsapp_group_id: group.id, executor: "netlify_enforce_access" },
+        }]),
+        headers: { Prefer: "return=minimal" },
+      });
+    } catch (auditError) {
+      console.warn("Could not write WhatsApp removal attempt audit log:", auditError instanceof Error ? auditError.message : "unknown");
+    }
 
     try {
       const endpointBase = (group.group_type === "community" ? "/communities/" : "/groups/") + encodeURIComponent(group.external_group_id) + "/participants";
