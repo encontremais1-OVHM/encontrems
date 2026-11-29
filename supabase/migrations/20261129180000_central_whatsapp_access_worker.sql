@@ -154,8 +154,8 @@ begin
         )
       )
     order by ao.created_at asc, ao.id asc
-    for update of ao skip locked
     limit 1
+    for update of ao skip locked
   ),
   claimed as (
     update public.access_operations ao
