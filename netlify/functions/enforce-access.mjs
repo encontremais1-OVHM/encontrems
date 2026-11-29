@@ -121,18 +121,21 @@ async function syncConfirmedWhatsAppParticipants(nowIso) {
     if (accessEndTime >= Date.now()) subscriptionByMemberCommunity.set(subscription.member_id + ":" + subscription.community_id, subscription);
   }
   const membershipByKey = new Map(memberships.map((membership) => [membership.member_id + ":" + membership.whatsapp_group_id, membership]));
-  const groupResults = await Promise.all(groups.filter((group) => group.external_group_id).map(async (group) => {
+  // Read participant snapshots sequentially too: parallel metadata lookups
+  // can trip WhatsApp rate limits while the mutation queue is active.
+  const groupResults = [];
+  for (const group of groups.filter((item) => item.external_group_id)) {
     const endpoint = group.group_type === "community"
       ? "/communities/" + encodeURIComponent(group.external_group_id) + "/participants"
       : "/groups/" + encodeURIComponent(group.external_group_id) + "/participants";
     try {
       const result = await bridge(endpoint);
-      return { group, participants: result.participants || [] };
+      groupResults.push({ group, participants: result.participants || [] });
     } catch (error) {
       console.warn("WhatsApp participant sync skipped for one group:", error instanceof Error ? error.message : "unknown");
-      return null;
+      groupResults.push(null);
     }
-  }));
+  }
 
   const rowsToConfirm = [];
   const rowsToRemove = [];
@@ -244,7 +247,7 @@ async function processPendingRemovals(nowIso) {
   let cancelled = 0;
   const touchedSubscriptions = new Map();
 
-  for (const operation of due.slice(0, 3)) {
+  for (const operation of due.slice(0, 1)) {
     const group = groupById.get(operation.whatsapp_group_id);
     const member = memberById.get(operation.member_id);
     const membership = membershipByKey.get(operation.member_id + ":" + operation.whatsapp_group_id);
