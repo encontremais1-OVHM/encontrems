@@ -27,6 +27,34 @@ as $function$
 declare
   v_claimed record;
 begin
+  -- Stop exhausted operations instead of leaving them permanently eligible.
+  update public.access_operations
+  set status = 'failed',
+      next_retry_at = null,
+      last_error = coalesce(last_error, 'Limite de 12 tentativas atingido; requer revisão operacional.'),
+      locked_by = null,
+      locked_at = null,
+      lease_expires_at = null,
+      lease_token = null,
+      updated_at = pg_catalog.now()
+  where operation_type in ('add', 'remove')
+    and attempts >= 12
+    and (
+      status in ('queued', 'retry_pending')
+      or (status = 'processing' and (lease_expires_at is null or lease_expires_at <= pg_catalog.now()))
+    )
+    and (next_retry_at is null or next_retry_at <= pg_catalog.now());
+
+  update public.group_memberships gm
+  set status = 'failed', updated_at = pg_catalog.now()
+  from public.access_operations ao
+  where ao.member_id = gm.member_id
+    and ao.whatsapp_group_id = gm.whatsapp_group_id
+    and ao.operation_type = 'add'
+    and ao.status = 'failed'
+    and ao.attempts >= 12
+    and gm.status in ('pending_invitation', 'invited');
+
   if coalesce(length(trim(p_worker_id)), 0) < 3 or length(p_worker_id) > 128 then
     raise exception 'invalid_worker_id';
   end if;
