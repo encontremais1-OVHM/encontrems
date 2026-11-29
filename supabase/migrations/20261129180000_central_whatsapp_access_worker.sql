@@ -30,6 +30,27 @@ create index if not exists access_operations_worker_lease_idx
   on public.access_operations (lease_expires_at)
   where status = 'processing';
 
+create or replace function public.clear_whatsapp_access_operation_lease()
+returns trigger
+language plpgsql
+set search_path = ''
+as $function$
+begin
+  if new.status <> 'processing' then
+    new.locked_by := null;
+    new.locked_at := null;
+    new.lease_expires_at := null;
+    new.lease_token := null;
+  end if;
+  return new;
+end;
+$function$;
+
+drop trigger if exists trg_clear_whatsapp_access_operation_lease on public.access_operations;
+create trigger trg_clear_whatsapp_access_operation_lease
+before update on public.access_operations
+for each row execute function public.clear_whatsapp_access_operation_lease();
+
 create or replace function public.claim_whatsapp_access_operation(
   p_worker_id text,
   p_lease_seconds integer default 180
