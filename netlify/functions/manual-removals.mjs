@@ -213,6 +213,22 @@ export default async () => {
     });
 
     try {
+      await db("audit_logs", {
+        method: "POST",
+        body: JSON.stringify([{
+          member_id: operation.member_id,
+          action: "whatsapp.access_operation_attempted",
+          entity_type: "access_operation",
+          entity_id: operation.id,
+          new_values: { operation_type: "remove", attempt, whatsapp_group_id: group.id, executor: "netlify_manual_removals" },
+        }]),
+        headers: { Prefer: "return=minimal" },
+      });
+    } catch (auditError) {
+      console.warn("Could not write WhatsApp manual-removal attempt audit log:", auditError instanceof Error ? auditError.message : "unknown");
+    }
+
+    try {
       const endpoint = group.group_type === "community"
         ? "/communities/" + encodeURIComponent(group.external_group_id) + "/participants"
         : "/groups/" + encodeURIComponent(group.external_group_id) + "/participants";
