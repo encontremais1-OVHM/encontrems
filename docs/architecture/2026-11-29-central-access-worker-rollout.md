@@ -1,6 +1,6 @@
 # Encontre+ — Cutover para o Worker FIFO central no Railway
 
-**Estado em 29-11-2026:** implementação preparada em dois PRs; ainda não aplicada à produção.
+**Estado em 29-11-2026:** migration `20261129180533_central_whatsapp_access_worker` aplicada e validada na produção; PRs de código ainda aguardam merge/deploy.
 
 ## Arquitetura alvo
 
@@ -54,24 +54,18 @@
 - O worker SQL antigo e alguns triggers ainda despacham diretamente; não foram desligados.
 - Estado da fila observado na última leitura: 24 add canceladas, 9 add falhadas, 13 add concluídas, 1 remoção concluída; sem operações pendentes na consulta.
 - Serviço Railway: uma réplica configurada, volume persistente `/data`, último deploy consultado em SUCCESS.
-- Não houve alteração em produção nesta etapa.
+- Migration de leases/RPCs aplicada na produção e confirmada no histórico remoto.
+- O worker Railway ainda não foi ativado; os cron jobs antigos permanecem ativos.
 
 ## Sequência segura de rollout
 
-1. **Reconciliar baseline Supabase.** Comparar migrations remotas e ficheiros do repositório; o inventário anterior encontrou divergência e o pull oficial do DDL ainda não foi concluído.
-2. Rever a migration do PR #56 e validar a sua aplicação num ambiente isolado antes da produção.
-3. Aplicar a migration de leases/RPCs à produção, sem alterar cron ou triggers.
-4. Integrar o PR #9 na branch Railway de produção e deixar `ACCESS_WORKER_ENABLED=false`.
-5. Verificar deploy, `/health`, `/v1/access/orchestrator` e `/v1/access/worker`.
-6. Preparar janela de cutover: pausar mutações, confirmar que não há operação em voo e que a fila está controlada.
-7. Na mesma janela, desativar apenas o cron antigo de 10 segundos e retirar os dispatchers diretos:
-   - alterar `enqueue_registration_community_add` para continuar a enfileirar, mas não chamar `process_pending_whatsapp_adds`;
-   - remover o trigger `trg_dispatch_whatsapp_access_for_subscription`;
-   - retirar a chamada de dispatch em `confirm_whatsapp_participant`, mantendo o enfileiramento de subgrupos.
-8. **Manter ativo** o cron job 1 de 5 minutos: `enqueue_expired_whatsapp_removals()`.
-9. Definir `ACCESS_WORKER_ENABLED=true` no Railway; manter poll 10.000 ms e lease 180 segundos.
-10. Testar com número e grupo de teste: add da Comunidade principal, confirmação, add de subgrupo, remoção, falha temporária, rate-limit/circuit breaker, falta de confirmação e recuperação após restart.
-11. Só declarar a etapa concluída depois de verificar a lista real de participantes e os estados no Supabase.
+1. Migration aplicada na produção e validada por leitura do histórico, colunas e permissões.
+2. Integrar o PR #9 na branch Railway de produção e deixar o worker desligado durante o primeiro deploy.
+3. Verificar deploy, `/health`, `/v1/access/orchestrator` e `/v1/access/worker`.
+4. Fazer cutover coordenado dos cron/dispatchers antigos, preservando o produtor de remoções de 5 minutos.
+5. Ativar o worker Railway e validar que está a reclamar a fila sem concorrência.
+6. Testar com número e grupo de teste: add da Comunidade principal, confirmação, add de subgrupo, remoção, falha temporária, rate-limit/circuit breaker, falta de confirmação e recuperação após restart.
+7. Só declarar a etapa concluída depois de verificar a lista real de participantes e os estados no Supabase.
 
 ## Rollback
 
