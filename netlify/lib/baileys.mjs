@@ -104,7 +104,7 @@ export async function baileysRequest(path, options = {}) {
     // Pairing-code requests can take longer while Baileys completes its
     // phone-number registration handshake; avoid Netlify aborting the request
     // at 20 seconds and surfacing an opaque HTTP 499.
-    signal: AbortSignal.timeout(path === "/status" ? 7000 : /\\/pairing-code$/.test(path) ? 45000 : 20000),
+    signal: AbortSignal.timeout(path === "/status" ? 7000 : /\/pairing-code$/.test(path) ? 45000 : 20000),
   });
   const text = await response.text();
   const payload = text ? (() => { try { return JSON.parse(text); } catch { return { message: text }; } })() : {};
