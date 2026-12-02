@@ -42,15 +42,15 @@ export const Route = createFileRoute("/superadmin/whatsapp")({
 });
 
 function digits(value: string) {
-  return value.replace(/\\D/g, "");
+  return value.replace(/\D/g, "");
 }
 
 function parseParticipantLines(value: string) {
   const result: Array<{ name: string | null; phone: string }> = [];
-  for (const rawLine of value.split(/\\r?\\n/)) {
+  for (const rawLine of value.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
-    const fields = line.split(/[;,\\t]/).map((part) => part.trim().replace(/^["']|["']$/g, ""));
+    const fields = line.split(/[;,\t]/).map((part) => part.trim().replace(/^["']|["']$/g, ""));
     if (fields.length === 1) {
       result.push({ name: null, phone: fields[0] });
     } else if (digits(fields[0]).length >= 8) {
@@ -279,11 +279,7 @@ Só deves confirmar depois de veres a pessoa dentro do grupo.`)) return;
           value={importText}
           onChange={(event) => { setImportText(event.target.value); setImportSummary(null); }}
           rows={7}
-          placeholder={"Um número por linha:
-244923000000
-
-Ou Nome, número:
-Maria Silva, 244923000000"}
+          placeholder={"Um número por linha:\n244923000000\n\nOu Nome, número:\nMaria Silva, 244923000000"}
           className="w-full rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
         <div className="flex flex-wrap items-center gap-3">
