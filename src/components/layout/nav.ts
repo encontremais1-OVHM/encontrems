@@ -63,7 +63,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: "/superadmin/comunidades", label: "Comunidades", icon: UsersRound },
       { to: "/superadmin/grupos", label: "Grupos WhatsApp", icon: MessageCircle },
       { to: "/superadmin/acessos", label: "Controlo de acesso", icon: ShieldCheck },
-      { to: "/superadmin/whatsapp", label: "Integração WhatsApp", icon: Activity },
+      { to: "/superadmin/whatsapp", label: "Participantes", icon: Users },
     ],
   },
   {
