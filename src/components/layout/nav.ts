@@ -25,6 +25,7 @@ export type AdminPath =
   | "/superadmin/grupos"
   | "/superadmin/acessos"
   | "/superadmin/whatsapp"
+  | "/superadmin/integracao-whatsapp"
   | "/superadmin/notificacoes"
   | "/superadmin/relatorios"
   | "/superadmin/utilizadores"
@@ -63,6 +64,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: "/superadmin/grupos", label: "Grupos WhatsApp", icon: MessageCircle },
       { to: "/superadmin/acessos", label: "Controlo de acesso", icon: ShieldCheck },
       { to: "/superadmin/whatsapp", label: "Participantes", icon: Users },
+      { to: "/superadmin/integracao-whatsapp", label: "Integração WhatsApp", icon: MessageCircle },
     ],
   },
   {
