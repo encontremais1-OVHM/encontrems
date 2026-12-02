@@ -25,7 +25,7 @@ function normalizePath(path) {
   const groupParticipants = pathname.match(/^\/groups\/([^/]+)\/participants(?:\/(add|remove))?$/);
   const invite = pathname.match(/^\/(?:communities|groups)\/([^/]+)\/invite-link$/);
   const picture = pathname.match(/^\/groups\/([^/]+)\/profile-picture$/);
-  const connectionProfile = pathname.match(/^\\/connections\\/([0-9a-f-]{36})\\/(connect|qr|pairing-code|disconnect|verify-admin)$/i);
+  const connectionProfile = pathname.match(/^\/connections\/([0-9a-f-]{36})\/(connect|qr|pairing-code|disconnect|verify-admin)$/i);
 
   if (pathname === "/connections") return { path: "/connections", method: "GET" };
   if (connectionProfile) {
