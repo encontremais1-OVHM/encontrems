@@ -211,3 +211,35 @@ execute function public.finalize_whatsapp_access_operation_on_join();
 
 revoke all on function public.finalize_whatsapp_access_operation_on_join() from public, anon, authenticated;
 grant execute on function public.finalize_whatsapp_access_operation_on_join() to service_role;
+
+
+-- Restore only the eligible main-Community job that the temporary manual-only
+-- policy cancelled. Subgroup jobs remain gated behind a confirmed Community join.
+update public.access_operations ao
+set status = 'queued',
+    attempts = 0,
+    external_operation_id = null,
+    last_error = null,
+    next_retry_at = null,
+    executed_at = null,
+    locked_by = null,
+    locked_at = null,
+    lease_expires_at = null,
+    lease_token = null,
+    updated_at = now()
+from public.group_memberships gm
+join public.whatsapp_groups wg on wg.id = gm.whatsapp_group_id
+where ao.member_id = gm.member_id
+  and ao.whatsapp_group_id = gm.whatsapp_group_id
+  and ao.operation_type = 'add'
+  and ao.status = 'cancelled'
+  and gm.status = 'pending_invitation'
+  and wg.group_type = 'community'
+  and wg.is_active = true
+  and exists (
+    select 1 from public.subscriptions s
+    where s.member_id = gm.member_id
+      and s.community_id = wg.community_id
+      and s.status in ('pending', 'active', 'grace_period')
+      and (s.status = 'pending' or s.grace_ends_at is null or s.grace_ends_at >= now())
+  );
