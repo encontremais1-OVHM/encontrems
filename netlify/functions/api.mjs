@@ -1158,7 +1158,7 @@ export default async (request) => {
         return json(/duplicate|unique/i.test(message)?409:500,{message:/duplicate|unique/i.test(message)?"Já existe um perfil com esse nome nesta comunidade.":message});
       }
     }
-    const connectionAction=path.match(/^\\/admin\\/whatsapp\\/connections\\/([0-9a-f-]{36})\\/(connect|qr|pairing-code|disconnect|verify-admin)$/i);
+    const connectionAction=path.match(/^\/admin\/whatsapp\/connections\/([0-9a-f-]{36})\/(connect|qr|pairing-code|disconnect|verify-admin)$/i);
     if(connectionAction){
       const id=connectionAction[1], action=connectionAction[2].toLowerCase();
       if(action==="qr" && method!=="GET") return json(405,{message:"Método não permitido."});
@@ -1166,7 +1166,7 @@ export default async (request) => {
       if(action==="pairing-code"){
         const body=await request.json().catch(()=>({}));
         const phone=digits(body.phone || body.phoneNumber);
-        if(!/^\\d{8,15}$/.test(phone)) return json(422,{message:"Indica um número com indicativo internacional válido."});
+        if(!/^\d{8,15}$/.test(phone)) return json(422,{message:"Indica um número com indicativo internacional válido."});
         return json(200,await bridge("/connections/"+id+"/pairing-code","POST",{phoneNumber:phone}));
       }
       return json(200,await bridge("/connections/"+id+"/"+action,action==="qr"?"GET":"POST"));
