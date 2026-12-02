@@ -145,16 +145,16 @@ function EstadoPage() {
             ) : continuation ? (
               <>
                 <p className="text-sm text-muted-foreground">
-                  Encontrámos a inscrição de {continuation.full_name}. Não precisa de voltar a preencher os seus dados. Primeiro, altere temporariamente no WhatsApp a opção Definições &gt; Privacidade &gt; Grupos para Todos, permitindo que administradores adicionem o seu número. Depois, toque no botão abaixo. Não precisa de preencher uma nova inscrição.
+                  Encontrámos a inscrição de {continuation.full_name}. Não precisa de preencher os seus dados novamente nem de alterar as definições de privacidade do WhatsApp. A equipa Encontre+ irá tratar da adição manual e confirmar a entrada no painel.
                 </p>
                 {data?.access?.community !== "active" && (
                   <Button onClick={() => resumeMutation.mutate()} disabled={resumeMutation.isPending}>
                     {resumeMutation.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-                    Já alterei a privacidade — retomar inscrição
+                    Pedir confirmação manual da entrada
                   </Button>
                 )}
                 {resumeMutation.error && <p className="text-sm text-destructive">{describeApiError(resumeMutation.error)}</p>}
-                {continuationStarted && <p className="text-sm font-medium text-success">Pedido de continuação enviado. A entrada só será confirmada quando o WhatsApp confirmar a participação.</p>}
+                {continuationStarted && <p className="text-sm font-medium text-success">Pedido recuperado. Aguarde que a equipa Encontre+ faça a adição manual e confirme a sua entrada.</p>}
               </>
             ) : (
               <p className="text-sm text-muted-foreground">A validar o link seguro da sua inscrição...</p>
@@ -252,7 +252,6 @@ function EstadoPage() {
               subgroupNames={data.subgroups?.map((group) => group.name) || []}
               communityName={data.community.name}
               communityStatus={data.access?.community || "pending"}
-              communityInviteUrl={data.access?.community_invite_url || null}
               communityError={data.access?.community_error || null}
               groups={data.access?.groups || []}
               authorized={data.status === "approved" && data.payment?.status === "confirmed" && Boolean(data.subscription && ["pending", "active", "grace_period"].includes(data.subscription.status))}
@@ -292,11 +291,10 @@ function EstadoPage() {
   );
 }
 
-function WhatsAppAccess({ subgroupNames, communityName, communityStatus, communityInviteUrl, communityError, groups, authorized }: {
+function WhatsAppAccess({ subgroupNames, communityName, communityStatus, communityError, groups, authorized }: {
   subgroupNames: string[];
   communityName: string;
   communityStatus: string;
-  communityInviteUrl: string | null;
   communityError: string | null;
   groups: Array<{id:string;name:string;status:string;joined_at:string|null;removed_at?:string|null}>;
   authorized: boolean;
@@ -306,6 +304,7 @@ function WhatsAppAccess({ subgroupNames, communityName, communityStatus, communi
   const communityFailed = communityStatus === "failed";
   const communityRetrying = communityStatus === "retrying";
   const communityInviteSent = communityStatus === "invite_sent";
+  const communityManualPending = communityStatus === "awaiting_manual_confirmation" || communityStatus === "pending";
   const accessComplete = communityStatus === "active" && allSubgroupsJoined;
   return (
     <section className="rounded-2xl border border-success/30 bg-success-soft p-5 sm:p-6">
@@ -313,16 +312,11 @@ function WhatsAppAccess({ subgroupNames, communityName, communityStatus, communi
         <MessageCircle className="size-5 text-success" /> Acesso à Comunidade e aos subgrupos
       </p>
       <p className="mt-1 text-sm text-muted-foreground">
-        {communityInviteSent ? (communityError || "Enviámos-te uma mensagem com instruções para alterar as definições de privacidade e regressar ao Encontre+. Não enviámos um link de convite para a Comunidade.") : communityFailed ? (communityError || "O WhatsApp não reconheceu o número indicado. Confirma o número completo com o indicativo +244.") : communityRetrying ? (communityError || "O WhatsApp está a limitar temporariamente as tentativas. A plataforma vai tentar novamente automaticamente; não precisas de fazer outra inscrição.") : accessComplete ? "A tua entrada na Comunidade e em todos os subgrupos seleccionados foi confirmada pelo WhatsApp." : communityStatus === "active" ? "A tua entrada na Comunidade principal foi confirmada. Os subgrupos seleccionados estão agora a ser processados." : "A Encontre + está a solicitar primeiro a tua entrada na Comunidade principal. Os subgrupos seleccionados só serão processados depois de o WhatsApp confirmar essa entrada."}
+        {communityInviteSent ? (communityError || "A equipa Encontre+ irá orientar a continuação da inscrição.") : communityFailed ? (communityError || "A equipa Encontre+ precisa de rever manualmente esta entrada.") : communityRetrying ? (communityError || "A equipa está a rever o teu pedido.") : communityManualPending ? (communityError || "A tua inscrição está registada. A equipa irá adicionar-te manualmente à Comunidade e confirmar a entrada. Os 30 dias gratuitos começam apenas depois dessa confirmação.") : accessComplete ? "A equipa Encontre+ confirmou a tua entrada na Comunidade e em todos os subgrupos seleccionados." : communityStatus === "active" ? "A tua entrada na Comunidade principal foi confirmada. A equipa irá tratar manualmente dos subgrupos seleccionados." : "A tua inscrição foi recebida. Aguarda a confirmação manual da entrada na Comunidade principal."}
       </p>
       <p className="mt-3 text-sm text-foreground">
-        Estado da Comunidade: <span className="font-semibold">{communityInviteSent ? "Instruções enviadas no WhatsApp" : communityFailed ? "Entrada não concluída" : communityRetrying ? "Nova tentativa automática agendada" : communityStatus === "active" ? "Entrada confirmada" : "Adição automática em curso"}</span>
+        Estado da Comunidade: <span className="font-semibold">{communityInviteSent ? "Em revisão" : communityFailed ? "Entrada não concluída" : communityRetrying ? "Em revisão" : communityManualPending ? "A aguardar adição manual" : communityStatus === "active" ? "Entrada confirmada pela equipa Encontre+" : "A aguardar confirmação"}</span>
       </p>
-      {communityStatus === "active" && communityInviteUrl && (
-        <Button className="mt-3 w-full" onClick={() => window.open(communityInviteUrl, "_blank", "noopener,noreferrer")}>
-          Abrir Comunidade no WhatsApp
-        </Button>
-      )}
       {communityFailed && (
         <Alert variant="destructive" className="mt-3">
           <AlertCircle className="size-4" />
@@ -354,10 +348,10 @@ function WhatsAppAccess({ subgroupNames, communityName, communityStatus, communi
             <li>Procura e abre <strong className="text-foreground">{communityName}</strong>.</li>
             <li>Dentro da Comunidade, abre os subgrupos em que já foste adicionado: {subgroupNames.join(", ")}.</li>
           </ol>
-          <p className="mt-3 text-xs text-muted-foreground">Usa o botão acima para abrir a Comunidade no WhatsApp. Confirma que estás a utilizar o mesmo número indicado na inscrição.</p>
+          <p className="mt-3 text-xs text-muted-foreground">Confirma que estás a utilizar o mesmo número indicado na inscrição.</p>
         </div>
       ) : (
-        <p className="mt-4 text-sm text-muted-foreground">A plataforma está a processar a entrada autorizada. O WhatsApp será aberto assim que a participação for confirmada; mantém o WhatsApp activo no número indicado na inscrição.</p>
+        <p className="mt-4 text-sm text-muted-foreground">Aguarda a equipa Encontre+ adicionar-te manualmente e confirmar a entrada no painel. Os 30 dias gratuitos só começam depois da confirmação da Comunidade principal.</p>
       )}
     </section>
   );

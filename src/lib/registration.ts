@@ -83,6 +83,7 @@ export function deriveJourney(s: RegistrationStatusResponse): JourneyStep[] {
     key: "subscription",
     label: "Assinatura activa",
     state: subscribed ? "done" : paid && !rejected ? "current" : "pending",
+    ...(!subscribed && paid && !rejected ? { hint: "Os 30 dias gratuitos começam depois de a equipa confirmar a tua entrada na Comunidade principal." } : {}),
   };
 
   const accessStep = (

@@ -15,7 +15,7 @@ export type SubscriptionStatus =
 
 export type PaymentStatus = "pending" | "confirmed" | "rejected" | "cancelled";
 
-export type AccessStatus = "none" | "pending" | "active" | "retrying" | "invite_sent" | "removal_pending" | "removed" | "failed";
+export type AccessStatus = "none" | "pending" | "active" | "retrying" | "invite_sent" | "awaiting_manual_confirmation" | "removal_pending" | "removed" | "failed";
 
 export type WhatsAppConnectionStatus = "not_configured" | "connected" | "disconnected" | "error";
 
@@ -40,6 +40,8 @@ export interface Member {
   grace_days_remaining: number;
   access_status: AccessStatus;
   community_name?: string;
+  community_group_id?: string | null;
+  community_membership_status?: string | null;
   community_joined_at?: string | null;
   groups?: Array<{id:string;name:string;status:string;joined_at:string|null}>;
 }
