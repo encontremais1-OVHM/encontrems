@@ -1453,28 +1453,6 @@ export default async (request) => {
       const result = await adminUpdateGroup(groupId, { group_type: body.group_type }, user);
       return json(result.status, result.body);
     }
-    if (path === "/admin/whatsapp/connect" && method === "POST") { whatsappStatusGeneration+=1; whatsappCommunityCheckCache=null; whatsappCommunityCheckInFlight=null; return json(202,await bridge("/connect","POST",{})); }
-    if (path === "/admin/whatsapp/qr" && method === "GET") return json(200,await bridge("/qr"));
-    if (path === "/admin/whatsapp/pairing-code" && method === "POST") {
-      const body = await request.json().catch(() => ({}));
-      const phone = digits(body.phone);
-      if (!/^\d{8,15}$/.test(phone)) return json(400,{message:"Introduza o número com indicativo do país."});
-      return json(200,await bridge("/pairing-code","POST",{phone}));
-    }
-    if (path === "/admin/whatsapp/disconnect" && method === "POST") { whatsappStatusGeneration+=1; whatsappCommunityCheckCache=null; whatsappCommunityCheckInFlight=null; return json(200,await bridge("/disconnect","POST",{})); }
-    if (path === "/admin/whatsapp/communities" && method === "GET") return json(200,await bridge("/communities"));
-    if (path === "/admin/whatsapp/sync" && method === "POST") {
-      const body = await request.json().catch(() => ({}));
-      if (!body.community_id && !body.whatsapp_community_id) {
-        const result = await syncAllWhatsApp();
-        return json(result.status, result.body);
-      }
-      const communityId = isUuid(body.community_id) ? body.community_id : null;
-      const whatsappCommunityId = String(body.whatsapp_community_id || "");
-      if (!communityId || !whatsappCommunityId.endsWith("@g.us")) return json(422,{message:"Escolha a comunidade da plataforma e a Comunidade do WhatsApp."});
-      const result = await syncWhatsApp(communityId,whatsappCommunityId,user);
-      return json(200,result);
-    }
     if (path === "/public/registrations" && method === "POST") {
       const body = await request.json().catch(() => ({}));
       const phone = digits(body.whatsapp);
@@ -1637,13 +1615,12 @@ export default async (request) => {
       const subs = await sb("subscriptions?select=id,member_id,community_id,status,expires_at,created_at&id=eq."+reference+"&limit=1");
       const sub = subs[0];
       if (!sub) return json(404,{message:"Inscrição não encontrada."});
-      const [members,communities,groups,memberships,payments,accessOperations] = await Promise.all([
+      const [members,communities,groups,memberships,payments] = await Promise.all([
         sb("members?select=id,full_name,phone_e164,phone,created_at&id=eq."+sub.member_id+"&limit=1"),
         sb("communities?select=id,name,slug&id=eq."+sub.community_id+"&limit=1"),
         sb("whatsapp_groups?select=id,name,group_type,external_group_id&community_id=eq."+sub.community_id+"&is_active=eq.true"),
         sb("group_memberships?select=whatsapp_group_id,status,joined_at,removed_at&member_id=eq."+sub.member_id+"&order=created_at.desc"),
         sb("payments?select=payment_reference,amount,status,created_at,paid_at,payment_type,provider,metadata&subscription_id=eq."+sub.id+"&order=created_at.desc&limit=1"),
-        sb("access_operations?select=id,whatsapp_group_id,operation_type,status,last_error,next_retry_at,external_operation_id,created_at&member_id=eq."+sub.member_id+"&operation_type=eq.add&order=created_at.desc&limit=20"),
       ]);
       const member = members[0], community = communities[0];
       if (!member || digits(member.phone_e164 || member.phone) !== phone || !community) return json(404,{message:"Inscrição não encontrada."});
@@ -1655,13 +1632,10 @@ export default async (request) => {
       const communityMembership = mainGroup ? memberships.find((m)=>m.whatsapp_group_id===mainGroup.id) : null;
       const communityJoined = communityMembership?.status === "joined";
       const communityFailed = communityMembership?.status === "failed";
-      const communityOperation = mainGroup ? accessOperations.find((op)=>op.whatsapp_group_id===mainGroup.id && op.operation_type==="add") : null;
-      // Railway marks the operation when WhatsApp privacy blocked a direct add
-      // and a real WhatsApp invite was sent to the participant instead.
       const communityManualPending = !communityJoined && communityMembership?.status === "pending_invitation";
       const communityError = communityManualPending
         ? "A sua inscrição está registada. Um administrador irá adicioná-lo manualmente à Comunidade e confirmar a entrada. Não precisa de preencher outra inscrição nem de procurar um link de convite."
-        : communityFailed ? (communityOperation?.last_error || "A equipa Encontre+ precisa de rever manualmente esta entrada.") : null;
+        : communityFailed ? "A equipa Encontre+ precisa de rever manualmente esta entrada." : null;
       const communityInviteUrl = null;
       const subgroupInviteUrls = [];
       const subgroupAccessReady = selectedSubgroups.length > 0 && selectedSubgroups.every((g)=>memberships.some((m)=>m.whatsapp_group_id===g.id && m.status==="joined"));
@@ -1685,7 +1659,7 @@ export default async (request) => {
         access:{
           community:communityJoined ? "active" : communityManualPending ? "awaiting_manual_confirmation" : communityFailed ? "failed" : "pending",
           community_joined_at:communityMembership?.joined_at || null,
-          community_retry_at:communityRetrying ? communityOperation?.next_retry_at || null : null,
+          community_retry_at:null,
           community_error:communityError,
           subgroup:subgroupAccessReady ? "active" : "pending",
           community_invite_url:communityInviteUrl,
