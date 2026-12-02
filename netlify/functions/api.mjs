@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual, randomUUID } from "node:crypto";
 import { baileysRequest } from "../lib/baileys.mjs";
 const SUPABASE_URL = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "").replace(/\/+$/, "");
 const SUPABASE_ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY || "";
@@ -1120,10 +1120,56 @@ export default async (request) => {
       return json(200,{message:"Pagamento rejeitado."});
     }
     if (path === "/admin/whatsapp/status" && method === "GET") {
-      const rows=await sb("whatsapp_connections?select=connection_status,last_connected_at,last_disconnected_at,last_error,updated_at&order=updated_at.desc&limit=1");
-      const connection=rows[0] || {};
-      const state=connection.connection_status==="connected"?"connected":connection.connection_status==="connecting"?"connecting":connection.connection_status==="error"?"error":"disconnected";
-      return json(200,{state,connected:false,has_qr:false,has_pairing_code:false,last_error:connection.last_error || "Integração WhatsApp suspensa: a gestão de participantes é manual.",phone:null,community_is_admin:null,community_name:null});
+      const rows=await sb("whatsapp_connections?select=id,name,connection_status,phone_e164,is_selected,is_admin_verified,last_connected_at,last_disconnected_at,last_error,updated_at&order=updated_at.desc&limit=20");
+      const connection=rows.find((row)=>row.is_selected) || rows[0] || {};
+      let live={state:"disconnected",connected:false,has_qr:false,has_pairing_code:false,last_error:connection.last_error || null,phone:connection.phone_e164 || null};
+      try { live=await bridge("/status"); } catch(error) {
+        live.last_error=error instanceof Error?error.message:"Serviço WhatsApp indisponível.";
+      }
+      return json(200,{...live,connection_id:connection.id || null,connection_name:connection.name || null,community_is_admin:connection.is_admin_verified===true,community_name:null});
+    }
+    if (path === "/admin/whatsapp/connections" && method === "GET") {
+      const rows=await sb("whatsapp_connections?select=id,community_id,name,provider,connection_status,phone_e164,is_selected,is_admin_verified,admin_verified_at,last_connected_at,last_disconnected_at,last_error,created_at,updated_at&order=created_at.asc");
+      let live=null;
+      try { live=await bridge("/status"); } catch(error) { live={state:"unavailable",connected:false,last_error:error instanceof Error?error.message:"Serviço WhatsApp indisponível."}; }
+      return json(200,{data:rows.map((row)=>({...row,runtime:row.is_selected?live:null}))});
+    }
+    if (path === "/admin/whatsapp/connections" && method === "POST") {
+      const body=await request.json().catch(()=>({}));
+      const communityId=String(body.community_id || "");
+      const name=String(body.name || "").trim().slice(0,80);
+      if(!isUuid(communityId) || name.length<3) return json(422,{message:"Indique uma comunidade válida e um nome com pelo menos 3 caracteres."});
+      const [communities,roots]=await Promise.all([
+        sb("communities?select=id,name,status&id=eq."+communityId+"&status=eq.active&limit=1"),
+        sb("whatsapp_groups?select=id,external_group_id&community_id=eq."+communityId+"&group_type=eq.community&is_active=eq.true&sync_status=eq.synced&limit=1"),
+      ]);
+      if(!communities[0] || !roots[0]?.external_group_id) return json(409,{message:"A comunidade precisa de ter um grupo principal WhatsApp ativo e sincronizado."});
+      try {
+        const created=await sb("whatsapp_connections",{
+          method:"POST",
+          body:JSON.stringify([{community_id:communityId,name,provider:"baileys",connection_status:"disconnected",session_reference:randomUUID(),phone_e164:null,is_selected:false,is_admin_verified:false,admin_verified_at:null,last_error:null}]),
+          headers:{Prefer:"return=representation"},
+        });
+        const row=created[0];
+        await writeAudit(user,"whatsapp.admin_connection_profile_created","whatsapp_connection",row.id,null,{community_id:communityId,name,provider:"baileys"});
+        return json(201,{data:{id:row.id,community_id:row.community_id,name:row.name,provider:row.provider,connection_status:row.connection_status,is_selected:false,is_admin_verified:false},message:"Perfil de administrador criado. Liga-o para gerar o QR Code."});
+      } catch(error) {
+        const message=error instanceof Error?error.message:"Não foi possível criar o perfil.";
+        return json(/duplicate|unique/i.test(message)?409:500,{message:/duplicate|unique/i.test(message)?"Já existe um perfil com esse nome nesta comunidade.":message});
+      }
+    }
+    const connectionAction=path.match(/^\\/admin\\/whatsapp\\/connections\\/([0-9a-f-]{36})\\/(connect|qr|pairing-code|disconnect|verify-admin)$/i);
+    if(connectionAction){
+      const id=connectionAction[1], action=connectionAction[2].toLowerCase();
+      if(action==="qr" && method!=="GET") return json(405,{message:"Método não permitido."});
+      if(action!=="qr" && method!=="POST") return json(405,{message:"Método não permitido."});
+      if(action==="pairing-code"){
+        const body=await request.json().catch(()=>({}));
+        const phone=digits(body.phone || body.phoneNumber);
+        if(!/^\\d{8,15}$/.test(phone)) return json(422,{message:"Indica um número com indicativo internacional válido."});
+        return json(200,await bridge("/connections/"+id+"/pairing-code","POST",{phoneNumber:phone}));
+      }
+      return json(200,await bridge("/connections/"+id+"/"+action,action==="qr"?"GET":"POST"));
     }
     if (path === "/admin/whatsapp/groups" && method === "GET") {
       const [groups,memberships,members]=await Promise.all([
@@ -1290,13 +1336,9 @@ export default async (request) => {
           status:membership.status === "joined" ? "joined" : "pending_invitation",
         });
       }
-      // Manual-only policy: cancel all queued add jobs so no worker can contact WhatsApp.
-      for (const target of targets) {
-        await sb("access_operations?member_id=eq."+member.id+"&whatsapp_group_id=eq."+target.group.id+"&operation_type=eq.add&status=in.(queued,retry_pending,processing)",{
-          method:"PATCH",body:JSON.stringify({status:"cancelled",next_retry_at:null,last_error:"Aguarda adição manual e confirmação pelo administrador; automação WhatsApp desativada.",updated_at:iso(now)}),
-          headers:{Prefer:"return=minimal"},
-        });
-      }
+      // The database trigger enqueues the main Community. After its real
+      // WhatsApp join event, the signed confirmation RPC queues selected subgroups.
+      // The Railway worker executes one operation at a time and parks it awaiting confirmation.
       const communityAccess = accessResults.find((item)=>item.kind==="community");
       const subgroupAccess = accessResults.filter((item)=>item.kind==="subgroup");
       const accessState = {
