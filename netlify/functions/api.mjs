@@ -8,13 +8,6 @@ const KURSINHA_PRODUCT_ID = process.env.KURSINHA_PRODUCT_ID || "6aefd6a5531bcee4
 const KURSINHA_CHECKOUT_URL = process.env.KURSINHA_CHECKOUT_URL || "https://pay.kursinha.com/c/6aefd6a5531bcee4ede064fb";
 const OWNER_EMAIL = "hgconnect1@gmail.com";
 
-// The dashboard polls session status frequently. Cache the expensive community
-// permission/discovery check separately so one page poll cannot fan out into
-// repeated WhatsApp IQ requests and trigger rate-overlimit.
-let whatsappCommunityCheckCache = null;
-let whatsappCommunityCheckInFlight = null;
-let whatsappStatusGeneration = 0;
-
 const json = (statusCode, payload) => Response.json(payload, {
   status: statusCode,
   headers: { "cache-control": "no-store" },
@@ -1501,8 +1494,6 @@ export default async (request) => {
       const now = new Date();
       const plan = plans[0];
       if (Number(plan.initial_price) !== 0) return json(409,{message:"O plano ainda não está configurado para adesão gratuita."});
-      const expires = new Date(now.getTime()+Number(plan.duration_days)*86400000);
-      const grace = new Date(expires.getTime()+Number(plan.grace_days)*86400000);
       const memberRows = await sb("members?on_conflict=phone_e164", {
         method:"POST",
         body:JSON.stringify([{full_name:String(body.full_name).trim(),phone,phone_e164:phone,email:body.email || null,province:body.province || null,city:body.city || null,country:"Angola",status:"active",registration_source:"web",terms_accepted_at:iso(now),privacy_consent_at:iso(now)}]),
@@ -1667,9 +1658,6 @@ export default async (request) => {
       const communityOperation = mainGroup ? accessOperations.find((op)=>op.whatsapp_group_id===mainGroup.id && op.operation_type==="add") : null;
       // Railway marks the operation when WhatsApp privacy blocked a direct add
       // and a real WhatsApp invite was sent to the participant instead.
-      const communityInviteSent = !communityJoined && String(communityOperation?.external_operation_id || "").startsWith("invite-sent:");
-      const retryError = String(communityOperation?.last_error || "").toLowerCase();
-      const communityRetrying = false;
       const communityManualPending = !communityJoined && communityMembership?.status === "pending_invitation";
       const communityError = communityManualPending
         ? "A sua inscrição está registada. Um administrador irá adicioná-lo manualmente à Comunidade e confirmar a entrada. Não precisa de preencher outra inscrição nem de procurar um link de convite."
