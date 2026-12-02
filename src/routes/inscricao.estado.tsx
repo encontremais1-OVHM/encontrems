@@ -348,7 +348,7 @@ function WhatsAppAccess({ subgroupNames, communityName, communityStatus, communi
             <li>Procura e abre <strong className="text-foreground">{communityName}</strong>.</li>
             <li>Dentro da Comunidade, abre os subgrupos em que já foste adicionado: {subgroupNames.join(", ")}.</li>
           </ol>
-          <p className="mt-3 text-xs text-muted-foreground">Usa o botão acima para abrir a Comunidade no WhatsApp. Confirma que estás a utilizar o mesmo número indicado na inscrição.</p>
+          <p className="mt-3 text-xs text-muted-foreground">Confirma que estás a utilizar o mesmo número indicado na inscrição.</p>
         </div>
       ) : (
         <p className="mt-4 text-sm text-muted-foreground">Aguarda a equipa Encontre+ adicionar-te manualmente e confirmar a entrada no painel. Os 30 dias gratuitos só começam depois da confirmação da Comunidade principal.</p>
