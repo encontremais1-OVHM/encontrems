@@ -1474,7 +1474,7 @@ export default async (request) => {
       if (Number(plan.initial_price) !== 0) return json(409,{message:"O plano ainda não está configurado para adesão gratuita."});
       const memberRows = await sb("members?on_conflict=phone_e164", {
         method:"POST",
-        body:JSON.stringify([{full_name:String(body.full_name).trim(),phone,phone_e164:phone,email:body.email || null,province:body.province || null,city:body.city || null,country:"Angola",status:"active",registration_source:"web",terms_accepted_at:iso(now),privacy_consent_at:iso(now)}]),
+        body:JSON.stringify([{full_name:String(body.full_name).trim(),phone,phone_e164:phone,email:body.email || null,province:body.province || null,city:body.city || null,country:"Angola",registration_source:"web",terms_accepted_at:iso(now),privacy_consent_at:iso(now)}]),
         headers:{Prefer:"resolution=merge-duplicates,return=representation"},
       });
       const member = memberRows[0];
