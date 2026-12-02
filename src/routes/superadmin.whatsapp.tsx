@@ -1,7 +1,7 @@
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { Activity, CheckCircle2, CircleAlert, Loader2, MessageCircle, QrCode, RefreshCw, Smartphone, Users } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, CheckCircle2, ClipboardCheck, FileUp, LockKeyhole, Search, ShieldCheck, Users } from "lucide-react";
 
 import { ApiErrorNotice } from "@/components/app/ApiStatus";
 import { PageHeader } from "@/components/app/PageHeader";
@@ -9,238 +9,332 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiRequest, describeApiError } from "@/lib/api/client";
+import type { Member, Paginated } from "@/lib/api/types";
 
-type WhatsAppStatus = {
-  state: "disconnected" | "connecting" | "connected" | "logged_out" | "error" | "unavailable";
-  connected: boolean;
-  has_qr: boolean;
-  has_pairing_code: boolean;
-  last_error: string | null;
-  phone: string | null;
-  pairing_in_progress?: boolean;
-  qr_expires_at?: string | null;
-  community_is_admin?: boolean | null;
-  community_name?: string | null;
-  community_check_error?: string;
+type Group = {
+  id: string;
+  name: string;
+  community_id: string;
+  group_type: "community" | "subgroup";
+  is_active: boolean;
+  sync_status: string;
+  external_group_id: string;
 };
-type Group = { id: string; name: string; description: string | null; group_type: "community" | "subgroup"; sync_status: string; participants: {id:string;name:string;phone:string;email:string|null;status:string}[]; participants_count:number; external_group_id: string; is_active:boolean };
-type CommunityParticipant = {id:string;name:string;phone:string;email:string|null;admin:boolean;registered:boolean};
+type GroupsResponse = { data: Group[] };
+type MemberForConfirmation = Member & {
+  community_group_id: string | null;
+  community_membership_status: string | null;
+  groups: Array<{ id: string; name: string; status: string; joined_at: string | null }>;
+};
+type ExternalParticipant = {
+  id: string;
+  phone_e164: string;
+  display_name: string | null;
+  is_protected: boolean;
+  member: { full_name: string } | null;
+  group: { name: string } | null;
+};
+type ExternalResponse = { data: ExternalParticipant[] };
 
 export const Route = createFileRoute("/superadmin/whatsapp")({
-  head: () => ({ meta: [{ title: "Integração WhatsApp — Encontre +" }, { name: "description", content: "Conecte o WhatsApp, importe grupos e sincronize os participantes da comunidade." }] }),
-  component: WhatsappPage,
+  head: () => ({ meta: [{ title: "Participantes — Encontre +" }] }),
+  component: ParticipantsPage,
 });
 
-function WhatsappPage() {
+function digits(value: string) {
+  return value.replace(/\\D/g, "");
+}
+
+function parseParticipantLines(value: string) {
+  const result: Array<{ name: string | null; phone: string }> = [];
+  for (const rawLine of value.split(/\\r?\\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const fields = line.split(/[;,\\t]/).map((part) => part.trim().replace(/^["']|["']$/g, ""));
+    if (fields.length === 1) {
+      result.push({ name: null, phone: fields[0] });
+    } else if (digits(fields[0]).length >= 8) {
+      result.push({ name: fields.slice(1).join(" ") || null, phone: fields[0] });
+    } else {
+      result.push({ name: fields[0] || null, phone: fields[1] || "" });
+    }
+  }
+  return result;
+}
+
+function canConfirm(status: string | null | undefined) {
+  return ["pending_invitation", "invited", "failed", "removed"].includes(String(status || ""));
+}
+
+function ParticipantsPage() {
   const client = useQueryClient();
-  const [phone, setPhone] = useState("");
-  const [pairingCode, setPairingCode] = useState<string | null>(null);
-  const [syncResult, setSyncResult] = useState<{groups_imported:number;contacts_imported:number;participants_skipped:number} | null>(null);
+  const [search, setSearch] = useState("");
+  const [selectedGroupId, setSelectedGroupId] = useState("");
+  const [importText, setImportText] = useState("");
+  const [sourceLabel, setSourceLabel] = useState("Lista manual");
+  const [importSummary, setImportSummary] = useState<string | null>(null);
 
-  const status = useQuery({
-    queryKey: ["whatsapp","status"],
-    queryFn: () => apiRequest<WhatsAppStatus>("/admin/whatsapp/status"),
-    retry: 3,
-    retryDelay: attempt => Math.min(1000 * (2 ** attempt), 8000),
-    refetchOnMount: "always",
-    refetchOnWindowFocus: true,
-    refetchInterval: 5000,
-  });
-  const qr = useQuery({
-    queryKey: ["whatsapp","qr"],
-    queryFn: () => apiRequest<{qr_data_url:string;expires_in_seconds:number}>("/admin/whatsapp/qr"),
-    enabled: Boolean(status.data?.has_qr),
-    retry: false,
-    refetchInterval: 2500,
-  });
   const groups = useQuery({
-    queryKey: ["whatsapp","groups"],
-    queryFn: () => apiRequest<{data:Group[];community_participants:CommunityParticipant[];community_participants_available:boolean;community_participants_error:string|null;community_participants_checked_at:string|null}>("/admin/whatsapp/groups"),
+    queryKey: ["manual-whatsapp-groups"],
+    queryFn: () => apiRequest<GroupsResponse>("/admin/whatsapp/groups"),
+    retry: false,
+  });
+  const communityGroups = useMemo(
+    () => (groups.data?.data || []).filter((group) => group.group_type === "community" && group.is_active && group.sync_status === "synced"),
+    [groups.data],
+  );
+
+  useEffect(() => {
+    if (!selectedGroupId && communityGroups[0]) setSelectedGroupId(communityGroups[0].id);
+  }, [selectedGroupId, communityGroups]);
+
+  const members = useQuery({
+    queryKey: ["manual-members", search.trim()],
+    queryFn: () => apiRequest<Paginated<MemberForConfirmation>>("/admin/members", { query: { search: search.trim(), page: 1 } }),
+    enabled: search.trim().length >= 2,
+    retry: false,
+  });
+  const external = useQuery({
+    queryKey: ["manual-external-participants", selectedGroupId],
+    queryFn: () => apiRequest<ExternalResponse>("/admin/whatsapp/external-participants", { query: { group_id: selectedGroupId } }),
+    enabled: Boolean(selectedGroupId),
     retry: false,
   });
 
-  const connect = useMutation({
-    mutationFn: () => apiRequest("/admin/whatsapp/connect",{method:"POST",body:{}}),
-    onSuccess: () => { setPairingCode(null); void client.invalidateQueries({queryKey:["whatsapp","status"]}); },
-  });
-  const pair = useMutation({
-    mutationFn: () => apiRequest<{pairing_code:string}>("/admin/whatsapp/pairing-code",{method:"POST",body:{phone}}),
-    onSuccess: (data) => { setPairingCode(data.pairing_code); void client.invalidateQueries({queryKey:["whatsapp","status"]}); },
-  });
-  const disconnect = useMutation({
-    mutationFn: () => apiRequest("/admin/whatsapp/disconnect",{method:"POST",body:{}}),
-    onSuccess: () => { setPairingCode(null); void client.invalidateQueries({queryKey:["whatsapp","status"]}); },
-  });
-  const resetAndConnect = useMutation({
-    mutationFn: async () => {
-      // 401/403 means the persisted credentials were rejected by WhatsApp.
-      // Clear them before asking Baileys to create a fresh QR session.
-      await apiRequest("/admin/whatsapp/disconnect",{method:"POST",body:{}});
-      return apiRequest("/admin/whatsapp/connect",{method:"POST",body:{}});
+  const confirm = useMutation({
+    mutationFn: ({ memberId, groupId }: { memberId: string; groupId: string }) =>
+      apiRequest<{ message: string }>(`/admin/members/${memberId}/confirm-whatsapp-entry`, {
+        method: "POST",
+        body: { group_id: groupId, note: "Confirmação manual pelo painel Encontre+." },
+      }),
+    onSuccess: async (result) => {
+      window.alert(result.message);
+      await client.invalidateQueries({ queryKey: ["manual-members"] });
+      await client.invalidateQueries({ queryKey: ["admin", "members"] });
+      await client.invalidateQueries({ queryKey: ["admin", "dashboard"] });
     },
-    onSuccess: () => {
-      setPairingCode(null);
-      void client.invalidateQueries({queryKey:["whatsapp","status"]});
-    },
-  });
-  const sync = useMutation({
-    mutationFn: () => apiRequest<{groups_imported:number;contacts_imported:number;participants_skipped:number}>("/admin/whatsapp/sync",{method:"POST",body:{}}),
-    onSuccess: (data) => { setSyncResult(data); void client.invalidateQueries({queryKey:["whatsapp","groups"]}); void client.invalidateQueries({queryKey:["admin","members"]}); void client.invalidateQueries({queryKey:["admin","dashboard"]}); },
   });
 
-  const state = status.data?.state;
-  const connected = Boolean(status.data?.connected);
-  const actionError = connect.error || pair.error || disconnect.error || resetAndConnect.error || sync.error;
-  const sessionActive = state === "connected" || state === "connecting" || state === "error" || state === "logged_out";
-  const serviceUnavailable = state === "unavailable" || status.isError;
-  const statusLabel = status.isPending ? "A verificar" : serviceUnavailable ? "A verificar ligação" : connected ? "Ligado" : state === "connecting" ? "A ligar" : state === "logged_out" ? "Sessão recusada — precisa de nova associação" : state === "error" ? "Erro" : "Desligado";
-  const pairingBusy = Boolean(status.data?.pairing_in_progress) || pair.isPending;
+  const importParticipants = useMutation({
+    mutationFn: () => apiRequest<{
+      message: string;
+      rows_received: number;
+      registered_matches: number;
+      external_count: number;
+    }>("/admin/whatsapp/participants/import", {
+      method: "POST",
+      body: {
+        community_id: communityGroups.find((group) => group.id === selectedGroupId)?.community_id,
+        group_id: selectedGroupId,
+        source_label: sourceLabel,
+        rows: parseParticipantLines(importText),
+      },
+    }),
+    onSuccess: async (result) => {
+      setImportSummary(`${result.rows_received} números importados · ${result.registered_matches} correspondem a inscritos · ${result.external_count} participantes externos.`);
+      setImportText("");
+      await client.invalidateQueries({ queryKey: ["manual-external-participants", selectedGroupId] });
+    },
+  });
+
+  const protect = useMutation({
+    mutationFn: ({ id, isProtected }: { id: string; isProtected: boolean }) =>
+      apiRequest<{ message: string }>(`/admin/whatsapp/external-participants/${id}/protection`, {
+        method: "PATCH",
+        body: { is_protected: isProtected },
+      }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["manual-external-participants", selectedGroupId] });
+    },
+  });
+
+  function confirmEntry(member: MemberForConfirmation, groupId: string, groupName: string) {
+    if (!window.confirm(`Confirmas que já adicionaste manualmente ${member.full_name} (${member.whatsapp}) em "${groupName}" no WhatsApp?
+
+Só deves confirmar depois de veres a pessoa dentro do grupo.`)) return;
+    confirm.mutate({ memberId: member.id, groupId });
+  }
+
+  const rows = members.data?.data || [];
+  const externalRows = external.data?.data || [];
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Integração WhatsApp" description="Conecte a conta oficial da comunidade por QR Code ou código de vinculação. Depois sincronize os grupos e os contactos para o portal." />
-      {status.isError && <ApiErrorNotice message={describeApiError(status.error)} onRetry={() => status.refetch()} />}
-      {actionError && <ApiErrorNotice message={describeApiError(actionError)} />}
-      <section className="grid gap-4 lg:grid-cols-[1fr_1fr]">
-        <div className="rounded-xl border bg-card p-5 shadow-card space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="font-bold text-foreground">Estado da ligação</h2>
-            <Badge variant={connected ? "success" : state === "connecting" ? "warning" : state === "error" ? "danger" : "neutral"}>
-              {statusLabel}
-            </Badge>
-          </div>
-          <div className="flex items-center gap-3 rounded-lg bg-muted/60 p-4">
-            <span className="flex size-11 items-center justify-center rounded-xl bg-success-soft text-success"><MessageCircle className="size-5" /></span>
-            <div className="min-w-0">
-              <p className="font-semibold text-foreground">{connected ? "WhatsApp conectado" : serviceUnavailable ? "Não foi possível confirmar a ligação" : status.isPending ? "A consultar a sessão guardada" : "Conta WhatsApp não conectada"}</p>
-              <p className="text-sm text-muted-foreground">{status.data?.phone ? "Número: +" + status.data.phone : serviceUnavailable ? "O serviço está temporariamente indisponível. A página voltará a consultar automaticamente; não gere outro QR Code." : "A sessão fica guardada no volume persistente do Railway."}</p>
-            </div>
-            <Button variant="ghost" size="icon" className="ml-auto shrink-0" onClick={() => status.refetch()} aria-label="Actualizar estado"><RefreshCw className="size-4" /></Button>
-          </div>
-          {status.data?.last_error && <p className="flex gap-2 text-sm text-destructive"><CircleAlert className="size-4 shrink-0" />{status.data.last_error}</p>}
-          {connected && status.data?.community_is_admin === false && <p className="flex gap-2 text-sm text-destructive"><CircleAlert className="size-4 shrink-0" />A conta está ligada, mas não é administradora da Comunidade principal{status.data.community_name ? " (" + status.data.community_name + ")" : ""}. Promova esta conta a administradora no WhatsApp para permitir operações de gestão.</p>}
-          {connected && status.data?.community_is_admin === null && status.data?.community_check_error && <p className="flex gap-2 text-sm text-warning"><CircleAlert className="size-4 shrink-0" />A sessão está ligada, mas não foi possível validar as permissões da Comunidade principal: {status.data.community_check_error}</p>}
-          {connected && status.data?.community_is_admin === true && <p className="text-sm text-success">A conta ligada é administradora da Comunidade principal.</p>}
-          {serviceUnavailable && <p className="text-sm text-muted-foreground">Não confunda falha temporária de comunicação com desconexão do WhatsApp. O painel não vai iniciar uma nova vinculação enquanto não conseguir consultar o estado real do serviço.</p>}
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => state === "logged_out" ? resetAndConnect.mutate() : connect.mutate()} disabled={connected || state === "connecting" || connect.isPending || resetAndConnect.isPending || pair.isPending || status.isPending || serviceUnavailable}>
-              {connect.isPending || resetAndConnect.isPending ? <Loader2 className="animate-spin" /> : <QrCode />} {state === "connecting" ? "A aguardar leitura" : state === "logged_out" ? "Limpar sessão e gerar novo QR" : "Gerar QR Code"}
-            </Button>
-            <Button variant="outline" onClick={() => {
-              if (window.confirm("Isto vai terminar a sessão WhatsApp actual e apagar apenas as credenciais locais para poderes ligar outro número. Queres continuar?")) disconnect.mutate();
-            }} disabled={!sessionActive || disconnect.isPending || pairingBusy}>
-              {disconnect.isPending ? <Loader2 className="animate-spin" /> : null} {state === "connecting" ? "Cancelar ligação" : "Desconectar / trocar número"}
-            </Button>
-          </div>
-        </div>
-        <div className="rounded-xl border bg-card p-5 shadow-card space-y-4">
-          <h2 className="font-bold text-foreground">Ligar por código</h2>
-          <p className="text-sm text-muted-foreground">Introduza o número da conta WhatsApp com indicativo internacional, apenas dígitos. O código deve ser inserido em WhatsApp → Dispositivos associados → Associar com número de telefone.</p>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="244923000000" inputMode="numeric" aria-label="Número com indicativo" />
-            <Button variant="outline" onClick={() => pair.mutate()} disabled={pairingBusy || connected || state === "logged_out" || serviceUnavailable || status.isPending || phone.replace(/\D/g,"").length < 8}>
-              {pair.isPending ? <Loader2 className="animate-spin" /> : <Smartphone />} Gerar código
-            </Button>
-          </div>
-          {state === "connecting" && pairingCode && <p className="text-sm text-warning">Código gerado. Introduza-o no telemóvel e mantenha esta página aberta até aparecer «Ligado».</p>}
-          {state === "connecting" && !pairingCode && <p className="text-sm text-muted-foreground">A preparar a ligação segura. Aguarde o QR Code ou cancele para mudar o método.</p>}
-          {pairingCode && <div className="rounded-xl border border-primary/30 bg-primary/5 p-4 text-center">
-            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Código de vinculação</p>
-            <p className="mt-2 font-mono text-3xl font-black tracking-[0.2em] text-foreground">{pairingCode}</p>
-            <p className="mt-2 text-xs text-muted-foreground">Não partilhe este código. Utilize-o apenas no seu WhatsApp.</p>
-          </div>}
+      <PageHeader
+        title="Participantes WhatsApp"
+        description="Confirma entradas feitas manualmente e importa listas de participantes sem manter o bot a consultar a comunidade."
+      />
+
+      <section className="flex gap-3 rounded-xl border border-warning/40 bg-warning/10 p-4">
+        <AlertTriangle className="mt-0.5 size-5 shrink-0 text-warning" />
+        <div className="space-y-1">
+          <p className="font-semibold text-foreground">Automação WhatsApp suspensa por segurança</p>
+          <p className="text-sm text-muted-foreground">
+            Esta área não abre sessões, não gera QR Codes e não consulta participantes em segundo plano. A adição é feita pelo administrador diretamente no WhatsApp; o painel apenas regista a confirmação.
+          </p>
         </div>
       </section>
 
-      {status.data?.has_qr && qr.data?.qr_data_url && (
-        <section className="rounded-xl border bg-card p-5 shadow-card">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-bold text-foreground">Leia o QR Code com o WhatsApp</h2>
-            <Badge variant="warning">Expira em {qr.data.expires_in_seconds}s</Badge>
-          </div>
-          <div className="mt-4 flex flex-col items-center gap-3">
-            <img src={qr.data.qr_data_url} alt="QR Code de ligação do WhatsApp" className="size-64 rounded-xl border bg-white p-2" />
-            <p className="max-w-lg text-center text-sm text-muted-foreground">No telemóvel, abra WhatsApp → Dispositivos associados → Associar dispositivo e leia este código. Mantenha o telemóvel desbloqueado e a página aberta até a ligação ser confirmada.</p>
-          </div>
-        </section>
-      )}
+      {groups.isError && <ApiErrorNotice message={describeApiError(groups.error)} onRetry={() => groups.refetch()} />}
+      {confirm.isError && <ApiErrorNotice message={describeApiError(confirm.error)} onRetry={() => confirm.reset()} />}
+      {importParticipants.isError && <ApiErrorNotice message={describeApiError(importParticipants.error)} onRetry={() => importParticipants.reset()} />}
+      {protect.isError && <ApiErrorNotice message={describeApiError(protect.error)} onRetry={() => protect.reset()} />}
 
-      <section className="rounded-xl border bg-card p-5 shadow-card space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="font-bold text-foreground">Grupos e contactos sincronizados</h2>
-            <p className="text-sm text-muted-foreground">A sincronização lê os grupos onde esta conta participa e importa os números disponíveis para o Supabase.</p>
-          </div>
-          <Button onClick={() => sync.mutate()} disabled={!connected || sync.isPending}>
-            {sync.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />} Sincronizar grupos e contactos
-          </Button>
+      <section className="space-y-4 rounded-xl border bg-card p-5 shadow-card">
+        <div className="flex items-center gap-2">
+          <ClipboardCheck className="size-5 text-primary" />
+          <h2 className="font-bold text-foreground">Confirmar entrada de um membro inscrito</h2>
         </div>
-        {syncResult && <div className="rounded-lg bg-success-soft p-3 text-sm text-success flex items-center gap-2">
-          <CheckCircle2 className="size-4" /> {syncResult.groups_imported} grupos, {syncResult.contacts_imported} contactos sincronizados; {syncResult.participants_skipped} participantes sem número importável.
-        </div>}
-        {groups.isError && <p className="text-sm text-muted-foreground">Ainda não foi possível carregar os grupos guardados.</p>}
-        {groups.data?.data?.length ? (
-          <div className="divide-y rounded-lg border">
-            {groups.data.data.map((group) => <div key={group.id} className="flex flex-wrap items-center gap-3 px-3 py-3">
-              <span className="flex size-9 items-center justify-center rounded-lg bg-muted"><Users className="size-4" /></span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-foreground">{group.name}</p>
-                <p className="text-xs text-muted-foreground">{group.participants_count} contactos · {group.sync_status === "synced" ? "Sincronizado" : "Pendente"}</p>
-              </div>
-              <Badge variant={group.is_active ? "success" : "neutral"}>{group.is_active ? "Activo" : "Inactivo"}</Badge>
-            </div>)}
-          </div>
-        ) : <div className="rounded-lg border border-dashed p-8 text-center">
-          <Activity className="mx-auto size-7 text-muted-foreground" />
-          <p className="mt-2 font-semibold text-foreground">Nenhum grupo importado</p>
-          <p className="mt-1 text-sm text-muted-foreground">Ligue o WhatsApp e sincronize para carregar os grupos reais da comunidade.</p>
-        </div>}
-      </section>
-      {groups.data?.data.some((group) => group.group_type === "community") && (
-        <section className="rounded-xl border bg-card p-5 shadow-card space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="font-bold text-foreground">Participantes reais da Comunidade principal</h2>
-              <p className="text-sm text-muted-foreground">
-                Lista consultada directamente no WhatsApp, incluindo participantes que ainda não se inscreveram no portal.
-                {groups.data.community_participants_checked_at ? " Consulta: " + new Date(groups.data.community_participants_checked_at).toLocaleString("pt-PT") : ""}
-              </p>
-            </div>
-            <Button variant="outline" size="sm" onClick={() => groups.refetch()} disabled={groups.isFetching}>
-              {groups.isFetching ? <Loader2 className="animate-spin" /> : <RefreshCw />} Actualizar lista
-            </Button>
-          </div>
-          {groups.data.community_participants_error && (
-            <ApiErrorNotice message={"Não foi possível consultar a lista em tempo real: " + groups.data.community_participants_error} onRetry={() => groups.refetch()} />
-          )}
-          {groups.data.community_participants_available === false && !connected && (
-            <p className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">A lista em tempo real ficará disponível assim que o WhatsApp estiver ligado. Os grupos já guardados continuam visíveis acima.</p>
-          )}
-          {groups.data.community_participants_available === false && connected && !groups.data.community_participants_error && (
-            <p className="rounded-lg border border-dashed p-5 text-center text-sm text-warning">A sessão aparece ligada, mas o serviço ainda não confirmou a disponibilidade da consulta de participantes. Actualize o estado e tente novamente.</p>
-          )}
-          {groups.data.community_participants_available && !groups.data.community_participants_error && groups.data.community_participants.length === 0 && (
-            <p className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">A consulta não devolveu participantes. Confirme que esta conta é administradora da Comunidade.</p>
-          )}
-          {groups.data.community_participants.length > 0 && (
-            <div className="max-h-96 divide-y overflow-y-auto rounded-lg border">
-              {groups.data.community_participants.map((participant) => (
-                <div key={participant.id} className="flex flex-wrap items-center gap-3 px-3 py-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-foreground">{participant.name}</p>
-                    <p className="text-xs text-muted-foreground">{participant.phone}{participant.email ? " · " + participant.email : ""}</p>
+        <p className="text-sm text-muted-foreground">
+          Primeiro, adiciona a pessoa manualmente à Comunidade principal no WhatsApp. Depois procura o membro aqui e confirma a entrada. Só essa confirmação inicia os 30 dias gratuitos.
+        </p>
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Pesquisar por nome, telefone ou email (mínimo 2 caracteres)"
+            className="pl-9"
+          />
+        </div>
+        {search.trim().length >= 2 && members.isPending && <p className="text-sm text-muted-foreground">A procurar membros inscritos…</p>}
+        {members.isError && <ApiErrorNotice message={describeApiError(members.error)} onRetry={() => members.refetch()} />}
+        {search.trim().length >= 2 && !members.isPending && rows.length === 0 && (
+          <p className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">Não foram encontrados membros com essa pesquisa.</p>
+        )}
+        <div className="space-y-3">
+          {rows.map((member) => {
+            const mainPending = canConfirm(member.community_membership_status);
+            return (
+              <article key={member.id} className="space-y-3 rounded-lg border p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-foreground">{member.full_name}</p>
+                    <p className="text-sm text-muted-foreground">{member.whatsapp} · {member.community_name || "Sem comunidade"}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">Assinatura: {member.subscription_status || "não encontrada"} · Comunidade: {member.community_membership_status || "sem associação"}</p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {participant.admin && <Badge variant="success">Administrador</Badge>}
-                    <Badge variant={participant.registered ? "info" : "neutral"}>{participant.registered ? "Inscrito no portal" : "Sem inscrição no portal"}</Badge>
-                  </div>
+                  <Badge variant={member.community_membership_status === "joined" ? "success" : mainPending ? "warning" : "neutral"}>
+                    {member.community_membership_status === "joined" ? "Entrada confirmada" : mainPending ? "A aguardar confirmação" : "Sem confirmação pendente"}
+                  </Badge>
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-      <p className="text-xs text-muted-foreground">Os 30 dias gratuitos começam após a confirmação de entrada na Comunidade principal. Sem renovação até ao fim desse período, a remoção é agendada automaticamente. Nas renovações pagas aplica-se a tolerância configurada no plano; a remoção só é concluída após verificação no WhatsApp.</p>
+                {mainPending && member.community_group_id && (
+                  <Button
+                    size="sm"
+                    onClick={() => confirmEntry(member, member.community_group_id!, "Comunidade principal")}
+                    disabled={confirm.isPending}
+                  >
+                    <CheckCircle2 /> Confirmar entrada na Comunidade
+                  </Button>
+                )}
+                {member.groups?.length > 0 && (
+                  <div className="space-y-2 border-t pt-3">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Subgrupos selecionados</p>
+                    {member.groups.map((group) => (
+                      <div key={group.id} className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-sm">
+                          <span className="font-medium text-foreground">{group.name}</span>
+                          <span className="ml-2 text-xs text-muted-foreground">{group.status === "joined" ? "Confirmado" : group.status}</span>
+                        </div>
+                        {canConfirm(group.status) && member.community_membership_status === "joined" && (
+                          <Button size="sm" variant="outline" onClick={() => confirmEntry(member, group.id, group.name)} disabled={confirm.isPending}>
+                            Confirmar subgrupo
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="space-y-4 rounded-xl border bg-card p-5 shadow-card">
+        <div className="flex items-center gap-2">
+          <FileUp className="size-5 text-primary" />
+          <h2 className="font-bold text-foreground">Importar lista de participantes externos</h2>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          Cola uma lista obtida manualmente por um procedimento autorizado. O sistema compara os números com os inscritos e guarda os restantes como participantes externos. Importar não adiciona nem remove ninguém do WhatsApp.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="space-y-1 text-sm font-medium text-foreground">
+            Comunidade principal
+            <select
+              className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+              value={selectedGroupId}
+              onChange={(event) => { setSelectedGroupId(event.target.value); setImportSummary(null); }}
+            >
+              <option value="">Escolher comunidade</option>
+              {communityGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+            </select>
+          </label>
+          <label className="space-y-1 text-sm font-medium text-foreground">
+            Origem da lista
+            <Input value={sourceLabel} onChange={(event) => setSourceLabel(event.target.value)} maxLength={120} />
+          </label>
+        </div>
+        <textarea
+          value={importText}
+          onChange={(event) => { setImportText(event.target.value); setImportSummary(null); }}
+          rows={7}
+          placeholder={"Um número por linha:
+244923000000
+
+Ou Nome, número:
+Maria Silva, 244923000000"}
+          className="w-full rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+        <div className="flex flex-wrap items-center gap-3">
+          <Button onClick={() => importParticipants.mutate()} disabled={!selectedGroupId || !importText.trim() || importParticipants.isPending || communityGroups.length===0}>
+            <FileUp /> {importParticipants.isPending ? "A importar…" : "Importar lista"}
+          </Button>
+          <span className="text-xs text-muted-foreground">Até 1.000 linhas por importação.</span>
+        </div>
+        {importSummary && <p className="flex items-center gap-2 rounded-lg bg-success-soft p-3 text-sm text-success"><CheckCircle2 className="size-4" />{importSummary}</p>}
+        {communityGroups.length===0 && <p className="text-sm text-warning">Não existe uma Comunidade principal ativa e sincronizada no catálogo.</p>}
+      </section>
+
+      <section className="space-y-4 rounded-xl border bg-card p-5 shadow-card">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Users className="size-5 text-primary" />
+            <h2 className="font-bold text-foreground">Participantes externos e números protegidos</h2>
+          </div>
+          <Badge variant="neutral">{externalRows.length} registos</Badge>
+        </div>
+        {external.isError && <ApiErrorNotice message={describeApiError(external.error)} onRetry={() => external.refetch()} />}
+        {!selectedGroupId ? (
+          <p className="text-sm text-muted-foreground">Escolhe uma Comunidade principal para ver os participantes importados.</p>
+        ) : external.isPending ? (
+          <p className="text-sm text-muted-foreground">A carregar registos guardados…</p>
+        ) : externalRows.length===0 ? (
+          <p className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground">Ainda não existem listas importadas para esta comunidade.</p>
+        ) : (
+          <div className="max-h-[28rem] divide-y overflow-y-auto rounded-lg border">
+            {externalRows.map((participant) => (
+              <div key={participant.id} className="flex flex-wrap items-center gap-3 px-3 py-3">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-foreground">{participant.member?.full_name || participant.display_name || "Participante externo"}</p>
+                  <p className="text-xs text-muted-foreground">{participant.phone_e164} · {participant.group?.name || "Comunidade"}</p>
+                  <p className="text-xs text-muted-foreground">{participant.member ? "Número corresponde a membro inscrito" : "Sem inscrição na plataforma"}</p>
+                </div>
+                {participant.is_protected && <Badge variant="success"><LockKeyhole className="mr-1 size-3" />Protegido</Badge>}
+                <Button
+                  size="sm"
+                  variant={participant.is_protected ? "outline" : "secondary"}
+                  onClick={() => protect.mutate({id:participant.id,isProtected:!participant.is_protected})}
+                  disabled={protect.isPending}
+                >
+                  <ShieldCheck /> {participant.is_protected ? "Retirar proteção" : "Proteger número"}
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+        <p className="text-xs text-muted-foreground">Os participantes externos são mantidos separados dos membros inscritos. Os números protegidos não entram em qualquer processo de remoção automática.</p>
+      </section>
     </div>
   );
 }
