@@ -182,22 +182,23 @@ security definer
 set search_path to ''
 as $function$
 begin
-  if new.status = 'joined'
-     and (tg_op = 'INSERT' or old.status is distinct from 'joined') then
-    update public.access_operations
-    set status = 'succeeded',
-        executed_at = coalesce(executed_at, pg_catalog.now()),
-        last_error = null,
-        next_retry_at = null,
-        locked_by = null,
-        locked_at = null,
-        lease_expires_at = null,
-        lease_token = null,
-        updated_at = pg_catalog.now()
-    where member_id = new.member_id
-      and whatsapp_group_id = new.whatsapp_group_id
-      and operation_type = 'add'
-      and status in ('queued', 'processing', 'retry_pending', 'awaiting_confirmation', 'failed', 'cancelled');
+  if new.status = 'joined' then
+    if tg_op = 'INSERT' or old.status is distinct from 'joined' then
+      update public.access_operations
+      set status = 'succeeded',
+          executed_at = coalesce(executed_at, pg_catalog.now()),
+          last_error = null,
+          next_retry_at = null,
+          locked_by = null,
+          locked_at = null,
+          lease_expires_at = null,
+          lease_token = null,
+          updated_at = pg_catalog.now()
+      where member_id = new.member_id
+        and whatsapp_group_id = new.whatsapp_group_id
+        and operation_type = 'add'
+        and status in ('queued', 'processing', 'retry_pending', 'awaiting_confirmation', 'failed', 'cancelled');
+    end if;
   end if;
   return new;
 end;
