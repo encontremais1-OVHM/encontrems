@@ -25,6 +25,13 @@ function normalizePath(path) {
   const groupParticipants = pathname.match(/^\/groups\/([^/]+)\/participants(?:\/(add|remove))?$/);
   const invite = pathname.match(/^\/(?:communities|groups)\/([^/]+)\/invite-link$/);
   const picture = pathname.match(/^\/groups\/([^/]+)\/profile-picture$/);
+  const connectionProfile = pathname.match(/^\/connections\/([0-9a-f-]{36})\/(connect|qr|pairing-code|disconnect|verify-admin)$/i);
+
+  if (pathname === "/connections") return { path: "/connections", method: "GET" };
+  if (connectionProfile) {
+    const action = connectionProfile[2].toLowerCase();
+    return { path: pathname, method: action === "qr" ? "GET" : "POST" };
+  }
 
   if (pathname === "/status") return { path: "/session", method: "GET" };
   if (pathname === "/community") return { path: "/community", method: "GET" };
@@ -97,7 +104,7 @@ export async function baileysRequest(path, options = {}) {
     // Pairing-code requests can take longer while Baileys completes its
     // phone-number registration handshake; avoid Netlify aborting the request
     // at 20 seconds and surfacing an opaque HTTP 499.
-    signal: AbortSignal.timeout(path === "/status" ? 7000 : path === "/pairing-code" ? 45000 : 20000),
+    signal: AbortSignal.timeout(path === "/status" ? 7000 : /\/pairing-code$/.test(path) ? 45000 : 20000),
   });
   const text = await response.text();
   const payload = text ? (() => { try { return JSON.parse(text); } catch { return { message: text }; } })() : {};
