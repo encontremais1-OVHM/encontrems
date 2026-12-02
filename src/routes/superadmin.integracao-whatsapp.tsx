@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { AlertTriangle, CheckCircle2, Loader2, MessageCircle, Plus, QrCode, RefreshCw, ShieldCheck, Smartphone, Unplug } from "lucide-react";
+import { AlertTriangle, Loader2, MessageCircle, Plus, QrCode, RefreshCw, ShieldCheck, Smartphone, Unplug } from "lucide-react";
 
 import { ApiErrorNotice } from "@/components/app/ApiStatus";
 import { PageHeader } from "@/components/app/PageHeader";
@@ -21,7 +21,7 @@ type Connection = {
 };
 type ConnectionsResponse = { data: Connection[] };
 type QrResponse = { qr: string; qrDataUrl: string; expiresInSeconds: number };
-type PairingResponse = { data: { pairingCode: string } };
+type PairingResponse = { pairingCode: string };
 type CreateResponse = { data: { id: string; name: string }; message: string };
 
 export const Route = createFileRoute("/superadmin/integracao-whatsapp")({
@@ -41,7 +41,6 @@ function WhatsAppIntegrationPage() {
   const client = useQueryClient();
   const [communityId, setCommunityId] = useState("");
   const [profileName, setProfileName] = useState("Administrador alternativo");
-  const [selectedId, setSelectedId] = useState("");
   const [pairingPhone, setPairingPhone] = useState("");
   const [pairingCode, setPairingCode] = useState<string | null>(null);
 
@@ -63,10 +62,6 @@ function WhatsAppIntegrationPage() {
   });
 
   const rows = connections.data?.data || [];
-  const selected = useMemo(
-    () => rows.find((item) => item.id === selectedId) || rows.find((item) => item.is_selected) || null,
-    [rows, selectedId],
-  );
   const active = rows.find((item) => item.is_selected) || null;
 
   const createProfile = useMutation({
@@ -75,7 +70,6 @@ function WhatsAppIntegrationPage() {
       body: { community_id: communityId, name: profileName.trim() },
     }),
     onSuccess: async (result) => {
-      setSelectedId(result.data.id);
       window.alert(result.message);
       await client.invalidateQueries({ queryKey: ["whatsapp-admin-connections"] });
     },
@@ -84,16 +78,15 @@ function WhatsAppIntegrationPage() {
   const connect = useMutation({
     mutationFn: (id: string) => apiRequest("/admin/whatsapp/connections/" + id + "/connect", { method: "POST", body: {} }),
     onSuccess: async (_result, id) => {
-      setSelectedId(id);
       setPairingCode(null);
       await client.invalidateQueries({ queryKey: ["whatsapp-admin-connections"] });
     },
   });
 
   const verifyAdmin = useMutation({
-    mutationFn: (id: string) => apiRequest<{ data: { communityName: string } }>("/admin/whatsapp/connections/" + id + "/verify-admin", { method: "POST", body: {} }),
+    mutationFn: (id: string) => apiRequest<{ communityName: string }>("/admin/whatsapp/connections/" + id + "/verify-admin", { method: "POST", body: {} }),
     onSuccess: async (result) => {
-      window.alert("Permissões confirmadas na comunidade " + result.data.communityName + ". A fila de adições pode trabalhar.");
+      window.alert("Permissões confirmadas na comunidade " + result.communityName + ". A fila de adições pode trabalhar.");
       await client.invalidateQueries({ queryKey: ["whatsapp-admin-connections"] });
     },
   });
@@ -111,7 +104,7 @@ function WhatsAppIntegrationPage() {
       method: "POST",
       body: { phone: pairingPhone },
     }),
-    onSuccess: (result) => setPairingCode(result.data.pairingCode),
+    onSuccess: (result) => setPairingCode(result.pairingCode),
   });
 
   const qr = useQuery({
@@ -246,7 +239,7 @@ function WhatsAppIntegrationPage() {
         </p>
       )}
 
-      {active?.is_selected && active.runtime?.has_pairing_code && (
+      {active?.is_selected && !active.runtime?.connected && (
         <section className="space-y-3 rounded-xl border bg-card p-5 shadow-card">
           <h2 className="font-bold text-foreground">Associar por código</h2>
           <div className="flex flex-wrap gap-2">
