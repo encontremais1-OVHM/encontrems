@@ -598,8 +598,7 @@ async function adminDashboard() {
   const revenue = paid.reduce((sum,p) => sum + Number(p.amount || 0), 0);
   const revenueMonth = paid.filter((p) => p.paid_at && new Date(p.paid_at) >= monthStart).reduce((sum,p) => sum + Number(p.amount || 0), 0);
   const connection = connections[0];
-  let waStatus = connection?.connection_status || "disconnected";
-  try { const live = await bridge("/status"); waStatus = live.state || waStatus; } catch { /* keep last persisted state */ }
+  const waStatus = connection?.connection_status || "disconnected";
   const last30 = new Date(now - 30 * 86400000);
   const seriesByMonth = (rows, field, filter = () => true) => {
     const map = new Map();
@@ -679,6 +678,8 @@ async function adminMembers(q) {
       grace_days_remaining: graceDaysRemaining,
       access_status: accessStatus,
       community_name: communities.find((community)=>community.id===sub?.community_id)?.name || "—",
+      community_group_id: communityGroup?.id || null,
+      community_membership_status: communityMembership?.status || null,
       community_joined_at: communityMembership?.status === "joined" ? communityMembership.joined_at || null : null,
       groups: (membershipsByMember.get(m.id) || [])
         .filter((membership)=>groups.some((group)=>group.id===membership.whatsapp_group_id && group.community_id===sub?.community_id && group.group_type==="subgroup"))
@@ -700,6 +701,106 @@ async function adminMembers(q) {
   const total = rows.length;
   return { data: rows.slice((page-1)*perPage,page*perPage), meta: { current_page: page, last_page: Math.max(1,Math.ceil(total/perPage)), per_page: perPage, total } };
 }
+
+
+async function adminConfirmWhatsAppMembership(memberId, body, user) {
+  if (!isUuid(memberId) || !isUuid(body?.group_id)) return {status:422,body:{message:"Membro ou grupo inválido."}};
+  const [memberRows,groupRows,membershipRows] = await Promise.all([
+    sb("members?select=id,full_name,phone,phone_e164&id=eq."+memberId+"&limit=1"),
+    sb("whatsapp_groups?select=id,name,community_id,external_group_id,group_type,is_active,sync_status&id=eq."+body.group_id+"&limit=1"),
+    sb("group_memberships?select=id,status,joined_at,removed_at&member_id=eq."+memberId+"&whatsapp_group_id=eq."+body.group_id+"&limit=1"),
+  ]);
+  const member=memberRows[0], group=groupRows[0], membership=membershipRows[0];
+  if(!member) return {status:404,body:{message:"Membro não encontrado."}};
+  if(!group || !group.is_active || group.sync_status!=="synced" || !group.external_group_id) return {status:409,body:{message:"O grupo não está ativo e sincronizado no catálogo da Encontre+."}};
+  if(!membership) return {status:404,body:{message:"Não existe uma inscrição autorizada deste membro para o grupo selecionado."}};
+  if(membership.status==="joined") return {status:200,body:{message:"Esta entrada já estava confirmada.",already_confirmed:true}};
+  if(!["pending_invitation","invited","failed","removed"].includes(membership.status)) return {status:409,body:{message:"O estado atual da associação não permite confirmação manual."}};
+  const subscriptions=await sb("subscriptions?select=id,status,community_id&member_id=eq."+memberId+"&community_id=eq."+group.community_id+"&order=created_at.desc&limit=1");
+  const subscription=subscriptions[0];
+  if(!subscription || !["pending","active","grace_period"].includes(subscription.status)) return {status:409,body:{message:"O membro não tem uma inscrição ou renovação válida para esta comunidade."}};
+  if(group.group_type==="subgroup"){
+    const roots=await sb("whatsapp_groups?select=id&community_id=eq."+group.community_id+"&group_type=eq.community&is_active=eq.true&limit=1");
+    if(!roots[0]) return {status:409,body:{message:"A Comunidade principal não está configurada."}};
+    const rootMembership=await sb("group_memberships?select=status&member_id=eq."+memberId+"&whatsapp_group_id=eq."+roots[0].id+"&limit=1");
+    if(rootMembership[0]?.status!=="joined") return {status:409,body:{message:"Confirme primeiro a entrada na Comunidade principal."}};
+  } else if(group.group_type!=="community"){
+    return {status:422,body:{message:"Só é possível confirmar a Comunidade principal ou um subgrupo."}};
+  }
+  const phone=digits(member.phone_e164 || member.phone);
+  if(!/^\d{8,15}$/.test(phone)) return {status:422,body:{message:"O número de WhatsApp do membro é inválido."}};
+  const eventId="manual-admin-"+crypto.randomUUID(), occurredAt=iso(new Date());
+  const result=await sb("rpc/confirm_whatsapp_participant",{
+    method:"POST",body:JSON.stringify({p_event_id:eventId,p_external_group_id:group.external_group_id,p_participant_phone:phone,p_occurred_at:occurredAt}),
+  });
+  const note=String(body.note || "").trim().slice(0,300) || null;
+  await sb("group_memberships?member_id=eq."+memberId+"&whatsapp_group_id=eq."+group.id,{
+    method:"PATCH",body:JSON.stringify({confirmation_source:"manual_admin",confirmed_by_email:user?.email || null,confirmed_at:occurredAt,confirmation_note:note,updated_at:occurredAt}),
+    headers:{Prefer:"return=minimal"},
+  });
+  await sb("whatsapp_webhook_events?event_id=eq."+encodeURIComponent(eventId),{
+    method:"PATCH",body:JSON.stringify({event_type:"whatsapp.participant_added_manual",result:{...(result && typeof result==="object"?result:{}),source:"manual_admin",actor_email:user?.email || null,group_name:group.name,note}}),
+    headers:{Prefer:"return=minimal"},
+  });
+  if(group.group_type==="community"){
+    await sb("access_operations?member_id=eq."+memberId+"&operation_type=eq.add&status=in.(queued,retry_pending,processing)",{
+      method:"PATCH",body:JSON.stringify({status:"cancelled",next_retry_at:null,last_error:"Aguarda adição manual no subgrupo pelo administrador.",updated_at:occurredAt}),
+      headers:{Prefer:"return=minimal"},
+    });
+  }
+  await writeAudit(user,"whatsapp.membership_confirmed_manually","group_membership",membership.id,{status:membership.status},
+    {status:"joined",confirmation_source:"manual_admin",group_id:group.id,group_name:group.name,confirmed_at:occurredAt,note},memberId);
+  return {status:200,body:{message:group.group_type==="community"?"Entrada na Comunidade confirmada. O período gratuito de 30 dias começou agora.":"Entrada no subgrupo confirmada.",data:result}};
+}
+
+async function adminImportExternalParticipants(body,user) {
+  if(!isUuid(body?.community_id) || !isUuid(body?.group_id) || !Array.isArray(body?.rows) || body.rows.length<1 || body.rows.length>1000)
+    return {status:422,body:{message:"Indique a comunidade, o grupo e uma lista de 1 a 1.000 participantes."}};
+  const groups=await sb("whatsapp_groups?select=id,name,community_id,group_type,is_active,sync_status&id=eq."+body.group_id+"&limit=1");
+  const group=groups[0];
+  if(!group || group.community_id!==body.community_id || group.group_type!=="community" || !group.is_active || group.sync_status!=="synced")
+    return {status:409,body:{message:"A importação só pode ser associada à Comunidade principal ativa e sincronizada."}};
+  const deduped=new Map();
+  for(const item of body.rows){
+    const phone=digits(item?.phone);
+    if(/^\d{8,15}$/.test(phone) && !deduped.has(phone))
+      deduped.set(phone,{phone,display_name:String(item?.name || "").trim().slice(0,120) || null});
+  }
+  const rows=[...deduped.values()];
+  if(!rows.length) return {status:422,body:{message:"Não encontrei números válidos. Use um número por linha ou Nome, número."}};
+  const memberRows=await sb("members?select=id,full_name,phone_e164,phone");
+  const membersByPhone=new Map(memberRows.map((m)=>[digits(m.phone_e164 || m.phone),m]));
+  const now=iso(new Date()), matched=rows.filter((row)=>membersByPhone.has(row.phone)).length;
+  const batchRows=await sb("whatsapp_participant_import_batches",{
+    method:"POST",body:JSON.stringify([{community_id:body.community_id,whatsapp_group_id:body.group_id,source_label:String(body.source_label || "Lista manual").slice(0,120),imported_by_email:user?.email || null,rows_received:rows.length,registered_matches:matched,external_count:rows.length-matched}]),
+    headers:{Prefer:"return=representation"},
+  });
+  const batch=batchRows[0];
+  if(!batch?.id) throw new Error("Não foi possível registar o lote de importação.");
+  const payload=rows.map((row)=>({community_id:body.community_id,whatsapp_group_id:body.group_id,phone_e164:row.phone,
+    display_name:row.display_name || membersByPhone.get(row.phone)?.full_name || null,member_id:membersByPhone.get(row.phone)?.id || null,
+    import_batch_id:batch.id,source:"manual_admin_import",last_imported_at:now,updated_at:now}));
+  for(let i=0;i<payload.length;i+=200){
+    await sb("whatsapp_external_participants?on_conflict=whatsapp_group_id,phone_e164",{
+      method:"POST",body:JSON.stringify(payload.slice(i,i+200)),headers:{Prefer:"resolution=merge-duplicates,return=minimal"},
+    });
+  }
+  await writeAudit(user,"whatsapp.external_participants_imported","whatsapp_participant_import_batch",batch.id,null,
+    {community_id:body.community_id,group_id:body.group_id,rows_received:rows.length,registered_matches:matched,external_count:rows.length-matched});
+  return {status:200,body:{message:"Lista importada. Nenhuma pessoa foi adicionada ou removida do WhatsApp.",batch_id:batch.id,rows_received:rows.length,registered_matches:matched,external_count:rows.length-matched}};
+}
+
+async function adminListExternalParticipants(q) {
+  let filter="select=id,community_id,whatsapp_group_id,phone_e164,display_name,member_id,is_protected,source,last_imported_at,created_at&order=last_imported_at.desc&limit=500";
+  if(q.group_id && isUuid(q.group_id)) filter+="&whatsapp_group_id=eq."+q.group_id;
+  else if(q.community_id && isUuid(q.community_id)) filter+="&community_id=eq."+q.community_id;
+  const [participants,members,groups]=await Promise.all([
+    sb("whatsapp_external_participants?"+filter),sb("members?select=id,full_name,phone_e164,phone"),
+    sb("whatsapp_groups?select=id,name,group_type,community_id"),
+  ]);
+  return {data:participants.map((p)=>({...p,member:members.find((m)=>m.id===p.member_id)||null,group:groups.find((g)=>g.id===p.whatsapp_group_id)||null}))};
+}
+
 
 async function adminPayments() {
   const [payments,members] = await Promise.all([
@@ -748,37 +849,28 @@ async function confirmRenewalPayment(paymentId) {
   const memberships=communityGroupIds.length
     ? await sb("group_memberships?select=id,whatsapp_group_id,status&member_id=eq."+member.id+"&whatsapp_group_id=in.("+communityGroupIds.join(",")+")")
     : [];
-  const phone=digits(member.phone_e164 || member.phone);
-  let waConnected=false;
-  try { waConnected=(await bridge("/status")).connected===true; } catch {}
+  // Renewal updates billing only. Re-entry is always manual; never contact WhatsApp here.
   for(const membership of memberships){
     if(membership.status==="joined") continue;
     const operationKey="renewal-add:"+payment.id+":"+membership.whatsapp_group_id;
-    const existingOps=await sb("access_operations?select=id,status,attempts&idempotency_key=eq."+encodeURIComponent(operationKey)+"&limit=1");
-    let operation=existingOps[0];
+    const existingOps=await sb("access_operations?select=id,status&idempotency_key=eq."+encodeURIComponent(operationKey)+"&limit=1");
+    const operation=existingOps[0];
     if(!operation){
-      const createdOps=await sb("access_operations",{method:"POST",body:JSON.stringify([{member_id:member.id,whatsapp_group_id:membership.whatsapp_group_id,operation_type:"add",status:"queued",idempotency_key:operationKey,attempts:0}]),headers:{Prefer:"return=representation"}});
-      operation=createdOps[0];
+      await sb("access_operations",{
+        method:"POST",
+        body:JSON.stringify([{member_id:member.id,whatsapp_group_id:membership.whatsapp_group_id,operation_type:"add",status:"cancelled",idempotency_key:operationKey,attempts:0,last_error:"Renovação confirmada; aguarda reentrada manual pelo administrador."}]),
+        headers:{Prefer:"return=minimal"},
+      });
+    }else{
+      await sb("access_operations?id=eq."+operation.id,{
+        method:"PATCH",body:JSON.stringify({status:"cancelled",next_retry_at:null,last_error:"Renovação confirmada; aguarda reentrada manual pelo administrador.",updated_at:iso(now)}),
+        headers:{Prefer:"return=minimal"},
+      });
     }
-    await sb("group_memberships?id=eq."+membership.id,{method:"PATCH",body:JSON.stringify({status:"pending_invitation",updated_at:iso(now)}),headers:{Prefer:"return=minimal"}});
-    const groupRows=await sb("whatsapp_groups?select=external_group_id,group_type&id=eq."+membership.whatsapp_group_id+"&limit=1");
-    const externalGroupId=groupRows[0]?.external_group_id;
-    if(!waConnected || !phone || !externalGroupId){
-      await sb("access_operations?id=eq."+operation.id,{method:"PATCH",body:JSON.stringify({status:"retry_pending",last_error:!waConnected?"WhatsApp desconectado; a reentrada será tentada novamente.":!phone?"Número WhatsApp inválido.":"Identificador externo do grupo indisponível.",next_retry_at:iso(new Date(now.getTime()+15*60*1000)),updated_at:iso(now)}),headers:{Prefer:"return=minimal"}});
-      continue;
-    }
-    const attempt=Number(operation.attempts || 0)+1;
-    await sb("access_operations?id=eq."+operation.id,{method:"PATCH",body:JSON.stringify({status:"processing",attempts:attempt,updated_at:iso(now)}),headers:{Prefer:"return=minimal"}});
-    try{
-      await bridge(groupRows[0]?.group_type==="community"?"/communities/"+encodeURIComponent(externalGroupId)+"/participants/add":"/groups/"+encodeURIComponent(externalGroupId)+"/participants/add","POST",{phone});
-      // The Baileys response only means that WhatsApp accepted the request.
-      // The signed participant event (or a live snapshot) is the only source
-      // allowed to mark this membership as joined.
-      await sb("access_operations?id=eq."+operation.id,{method:"PATCH",body:JSON.stringify({status:"retry_pending",last_error:"Pedido submetido; a aguardar confirmação real do participante no WhatsApp.",next_retry_at:iso(new Date(now.getTime()+15*60*1000)),updated_at:iso(now)}),headers:{Prefer:"return=minimal"}});
-    }catch(error){
-      const message=error instanceof Error?error.message.slice(0,300):"WhatsApp addition failed";
-      await sb("access_operations?id=eq."+operation.id,{method:"PATCH",body:JSON.stringify({status:"retry_pending",last_error:message,next_retry_at:iso(new Date(now.getTime()+15*60*1000)),updated_at:iso(now)}),headers:{Prefer:"return=minimal"}});
-    }
+    await sb("group_memberships?id=eq."+membership.id,{
+      method:"PATCH",body:JSON.stringify({status:"pending_invitation",removed_at:null,updated_at:iso(now)}),
+      headers:{Prefer:"return=minimal"},
+    });
   }
   await sb("audit_logs",{
     method:"POST",
@@ -1112,27 +1204,19 @@ export default async (request) => {
       if (!["pending_invitation","invited","failed","removed"].includes(membership.status)) return json(409,{message:"A inscrição está num estado que não permite retomar automaticamente. Contacte a equipa Encontre+."});
 
       const operationKey = "renewal-add:registration:" + membership.id;
-      const operations = await sb("access_operations?select=id,status,attempts,external_operation_id,dispatch_request_id,next_retry_at,last_error&idempotency_key=eq." + encodeURIComponent(operationKey) + "&limit=1");
-      let operation = operations[0];
+      const operations = await sb("access_operations?select=id,status&idempotency_key=eq." + encodeURIComponent(operationKey) + "&limit=1");
+      const operation = operations[0];
       const now = new Date();
-      const privacyHold = String(operation?.external_operation_id || "").startsWith("invite-sent:");
-      if (operation && operation.status === "processing" && !privacyHold) {
-        return json(202,{reference:subscription.id,whatsapp:phone,status:"already_processing"});
-      }
-      if (operation?.next_retry_at && new Date(operation.next_retry_at).getTime() > now.getTime() && !privacyHold) {
-        return json(429,{message:"O WhatsApp está a limitar temporariamente as tentativas. Aguarde até à próxima tentativa automática.",next_retry_at:operation.next_retry_at});
-      }
       if (!operation) {
-        const created = await sb("access_operations",{
+        await sb("access_operations",{
           method:"POST",
-          body:JSON.stringify([{member_id:payload.member_id,whatsapp_group_id:mainGroup.id,operation_type:"add",status:"queued",idempotency_key:operationKey,attempts:0}]),
-          headers:{Prefer:"return=representation"},
+          body:JSON.stringify([{member_id:payload.member_id,whatsapp_group_id:mainGroup.id,operation_type:"add",status:"cancelled",idempotency_key:operationKey,attempts:0,last_error:"Aguarda adição manual pelo administrador da Encontre+."}]),
+          headers:{Prefer:"return=minimal"},
         });
-        operation = created[0];
-      } else {
+      } else if (operation.status !== "succeeded") {
         await sb("access_operations?id=eq." + operation.id,{
           method:"PATCH",
-          body:JSON.stringify({status:"queued",attempts:0,external_operation_id:null,dispatch_request_id:null,last_error:null,next_retry_at:null,executed_at:null,updated_at:now.toISOString()}),
+          body:JSON.stringify({status:"cancelled",next_retry_at:null,last_error:"Aguarda adição manual pelo administrador da Encontre+.",updated_at:now.toISOString()}),
           headers:{Prefer:"return=minimal"},
         });
       }
@@ -1141,12 +1225,7 @@ export default async (request) => {
         body:JSON.stringify({status:"pending_invitation",external_participant_id:phone+"@s.whatsapp.net",removed_at:null,updated_at:now.toISOString()}),
         headers:{Prefer:"return=minimal"},
       });
-      if (operation?.id) {
-        // Safe even when the status trigger already dispatched: the worker's
-        // row lock and next_retry_at guard prevent a duplicate WhatsApp request.
-        await sb("rpc/process_pending_whatsapp_adds",{method:"POST",body:JSON.stringify({p_operation_id:operation.id})});
-      }
-      return json(202,{reference:subscription.id,whatsapp:phone,status:"retry_queued"});
+      return json(202,{reference:subscription.id,whatsapp:phone,status:"awaiting_manual_whatsapp_add",message:"A sua inscrição foi recuperada. A equipa Encontre+ irá adicionar o seu número manualmente e confirmar a entrada no painel. Não precisa de preencher outra inscrição."});      return json(202,{reference:subscription.id,whatsapp:phone,status:"retry_queued"});
     }
 
     if (path === "/webhooks/kursinha" && method === "POST") return await handleKursinhaWebhook(request);
@@ -1313,142 +1392,51 @@ export default async (request) => {
       return json(200,{message:"Pagamento rejeitado."});
     }
     if (path === "/admin/whatsapp/status" && method === "GET") {
-      try {
-        const status = await bridge("/status");
-        if (!status.connected) {
-          whatsappStatusGeneration += 1;
-          whatsappCommunityCheckCache = null;
-          whatsappCommunityCheckInFlight = null;
-          return json(200,status);
-        }
-        if (whatsappCommunityCheckCache && whatsappCommunityCheckCache.expiresAt > Date.now()) {
-          return json(200,{...status,...whatsappCommunityCheckCache.value});
-        }
-        if (whatsappCommunityCheckInFlight) {
-          const cachedValue = await whatsappCommunityCheckInFlight;
-          return json(200,{...status,...cachedValue});
-        }
-        const generation = whatsappStatusGeneration;
-        const checkPromise = (async()=>{
-          try {
-            const community = await bridge("/community");
-            return {
-              community_is_admin:community.isAdmin===true,
-              community_is_owner:community.isOwner===true,
-              community_account_role:community.accountRole||(community.isOwner===true?"owner":community.isAdmin===true?"admin":"member"),
-              community_name:community.subject||null,
-              community_check_error:null,
-              community_diagnostics:null,
-            };
-          } catch (error) {
-            let communityDiagnostics = null;
-            try { communityDiagnostics = await bridge("/community/diagnostics"); }
-            catch (diagnosticError) {
-              communityDiagnostics = { diagnostic_error: diagnosticError instanceof Error ? diagnosticError.message : "Não foi possível obter o diagnóstico da comunidade." };
-            }
-            const candidates = Array.isArray(communityDiagnostics?.communities)
-              ? communityDiagnostics.communities.map((item) => ({ id:item.id,subject:item.subject,participants:item.participantCount }))
-              : [];
-            const discoverySummary = communityDiagnostics
-              ? " Diagnóstico WhatsApp: COMMUNITY_JID=" + (communityDiagnostics.configuredJid||"indisponível") +
-                "; correspondência exata=" + (communityDiagnostics.exactMatch?.id||"não encontrada") +
-                "; comunidades encontradas=" + JSON.stringify(candidates) +
-                "; grupos participantes=" + (communityDiagnostics.groupCount??"indisponível") +
-                "; comunidades na consulta dedicada=" + (communityDiagnostics.communityFetchCount??"indisponível") +
-                "; grupos ligados ao JID configurado=" + (communityDiagnostics.linkedChildren?.length??"indisponível") +
-                "; métodos Baileys=" + JSON.stringify(communityDiagnostics.methods||{}) +
-                (communityDiagnostics.communityFetchError?"; erro da consulta dedicada="+communityDiagnostics.communityFetchError:"") +
-                (communityDiagnostics.groupFetchError?"; erro dos grupos participantes="+communityDiagnostics.groupFetchError:"") +
-                (communityDiagnostics.snapshotError?"; erro do snapshot="+communityDiagnostics.snapshotError:"") +
-                (communityDiagnostics.diagnostic_error?"; erro do diagnóstico="+communityDiagnostics.diagnostic_error:"")
-              : "";
-            return {
-              community_is_admin:null,
-              community_is_owner:null,
-              community_account_role:"unknown",
-              community_name:null,
-              community_check_error:(error instanceof Error?error.message:"Não foi possível validar a administração da comunidade principal.")+discoverySummary,
-              community_diagnostics:communityDiagnostics,
-            };
-          }
-        })();
-        whatsappCommunityCheckInFlight = checkPromise;
-        try {
-          const value = await checkPromise;
-          // Cache success for 30s and failed discovery for 60s to honour WhatsApp cooldowns.
-          if (generation === whatsappStatusGeneration) whatsappCommunityCheckCache = { value, expiresAt:Date.now()+(value.community_check_error?60_000:30_000) };
-          return json(200,{...status,...value});
-        } finally {
-          if (whatsappCommunityCheckInFlight === checkPromise) whatsappCommunityCheckInFlight = null;
-        }
-      } catch (error) {
-        return json(503,{
-          state:"unavailable",connected:false,has_qr:false,has_pairing_code:false,
-          last_error:error instanceof Error?error.message:"Serviço WhatsApp indisponível.",
-          code:"whatsapp_bridge_unavailable",
-        });
-      }
+      const rows=await sb("whatsapp_connections?select=connection_status,last_connected_at,last_disconnected_at,last_error,updated_at&order=updated_at.desc&limit=1");
+      const connection=rows[0] || {};
+      const state=connection.connection_status==="connected"?"connected":connection.connection_status==="connecting"?"connecting":connection.connection_status==="error"?"error":"disconnected";
+      return json(200,{state,connected:false,has_qr:false,has_pairing_code:false,last_error:connection.last_error || "Integração WhatsApp suspensa: a gestão de participantes é manual.",phone:null,community_is_admin:null,community_name:null});
     }
     if (path === "/admin/whatsapp/groups" && method === "GET") {
-      const [groups,memberships,members] = await Promise.all([
+      const [groups,memberships,members]=await Promise.all([
         sb("whatsapp_groups?select=id,name,description,external_group_id,group_type,sync_status,is_active,community_id,image_url,linked_parent_id&order=name.asc"),
         sb("group_memberships?select=member_id,whatsapp_group_id,status,external_participant_id"),
         sb("members?select=id,full_name,phone_e164,phone,email"),
       ]);
-      const communityGroup = groups.find((group) => group.group_type === "community" && group.is_active && group.external_group_id);
-      let communityParticipants = [];
-      let communityParticipantsError = null;
-      let communityParticipantsCheckedAt = null;
-      let communityParticipantsAvailable = false;
-      if (communityGroup) {
-        // Stored group records remain visible while WhatsApp is waiting for pairing.
-        // Only call the live participants endpoint after the service confirms an open session.
-        try {
-          const session = await bridge("/status");
-          communityParticipantsAvailable = session.connected === true;
-        } catch {
-          communityParticipantsAvailable = false;
-        }
-      }
-      if (communityGroup && communityParticipantsAvailable) {
-        try {
-          const live = await bridge("/communities/" + encodeURIComponent(communityGroup.external_group_id) + "/participants?fresh=true");
-          communityParticipants = (live.participants || []).map((participant) => {
-            const jid = String(participant.jid || participant.phoneNumber || participant.id || "");
-            const phoneDigits = jid.split("@")[0].split(":")[0].replace(/\D/g, "");
-            const person = phoneDigits
-              ? members.find((member) => digits(member.phone_e164 || member.phone) === phoneDigits)
-              : null;
-            return {
-              id: String(participant.id || jid),
-              name: person?.full_name || "Participante WhatsApp",
-              phone: phoneDigits ? "+" + phoneDigits : "Número não disponível",
-              email: person?.email || null,
-              admin: Boolean(participant.admin),
-              registered: Boolean(person),
-            };
-          });
-          communityParticipantsCheckedAt = iso(new Date());
-        } catch (error) {
-          communityParticipantsError = error instanceof Error ? error.message : "Não foi possível consultar os participantes no WhatsApp.";
-        }
-      }
-      return json(200,{
-        data:groups.map((g)=>({
-          ...g,
-          participants:memberships.filter((m)=>m.whatsapp_group_id===g.id && m.status==="joined").map((m)=>{
-            const person=members.find((p)=>p.id===m.member_id);
-            return person ? {id:person.id,name:person.full_name,phone:person.phone_e164 || person.phone,email:person.email,status:m.status} : null;
-          }).filter(Boolean),
-          participants_count:g.group_type==="community" && communityParticipantsCheckedAt
-            ? communityParticipants.length
-            : memberships.filter((m)=>m.whatsapp_group_id===g.id && m.status==="joined").length,
-        })),
-        community_participants:communityParticipants,
-        community_participants_available:communityParticipantsAvailable,
-        community_participants_error:communityParticipantsError,
-        community_participants_checked_at:communityParticipantsCheckedAt,
-      });
+      return json(200,{data:groups.map((g)=>({
+        ...g,
+        participants:memberships.filter((m)=>m.whatsapp_group_id===g.id && m.status==="joined").map((m)=>{
+          const person=members.find((p)=>p.id===m.member_id);
+          return person ? {id:person.id,name:person.full_name,phone:person.phone_e164 || person.phone,email:person.email,status:"joined"} : null;
+        }).filter(Boolean),
+        participants_count:memberships.filter((m)=>m.whatsapp_group_id===g.id && m.status==="joined").length,
+      })),community_participants:[],community_participants_available:false,community_participants_error:null,community_participants_checked_at:null});
+    }
+    if(path==="/admin/whatsapp/external-participants" && method==="GET") return json(200,await adminListExternalParticipants(q));
+    if(path==="/admin/whatsapp/participants/import" && method==="POST"){
+      const body=await request.json().catch(()=>({}));
+      const result=await adminImportExternalParticipants(body,user);
+      return json(result.status,result.body);
+    }
+    const externalProtection=path.match(/^\/admin\/whatsapp\/external-participants\/([0-9a-f-]{36})\/protection$/i);
+    if(externalProtection && method==="PATCH"){
+      const body=await request.json().catch(()=>({}));
+      if(typeof body.is_protected!=="boolean") return json(422,{message:"Indique se o participante deve ficar protegido."});
+      const rows=await sb("whatsapp_external_participants?select=id,is_protected,phone_e164&id=eq."+externalProtection[1]+"&limit=1");
+      const current=rows[0];
+      if(!current) return json(404,{message:"Participante externo não encontrado."});
+      await sb("whatsapp_external_participants?id=eq."+current.id,{method:"PATCH",body:JSON.stringify({is_protected:body.is_protected,updated_at:iso(new Date())}),headers:{Prefer:"return=minimal"}});
+      await writeAudit(user,body.is_protected?"whatsapp.external_participant_protected":"whatsapp.external_participant_unprotected","whatsapp_external_participant",current.id,{is_protected:current.is_protected},{is_protected:body.is_protected,phone:current.phone_e164});
+      return json(200,{message:body.is_protected?"Participante protegido.":"Proteção removida."});
+    }
+    const manualConfirm=path.match(/^\/admin\/members\/([0-9a-f-]{36})\/confirm-whatsapp-entry$/i);
+    if(manualConfirm && method==="POST"){
+      const body=await request.json().catch(()=>({}));
+      const result=await adminConfirmWhatsAppMembership(manualConfirm[1],body,user);
+      return json(result.status,result.body);
+    }
+    if(path==="/admin/whatsapp/connect" || path==="/admin/whatsapp/qr" || path==="/admin/whatsapp/pairing-code" || path==="/admin/whatsapp/disconnect" || path==="/admin/whatsapp/communities" || path==="/admin/whatsapp/sync"){
+      return json(423,{message:"A integração WhatsApp está suspensa por segurança. Utilize a confirmação manual e a importação de listas no painel; não será aberta nenhuma sessão nem feita consulta ao WhatsApp."});
     }
     const groupRestore = path.match(/^\/admin\/whatsapp\/groups\/([0-9a-f-]{36})\/restore$/i);
     if (groupRestore && method === "POST") {
@@ -1550,7 +1538,7 @@ export default async (request) => {
         return json(201,{reference:subscriptionId,status:"pending_payment",payment:{reference:createdPayment[0].payment_reference,amount_kz:Number(createdPayment[0].amount),status:"pending",instructions:[],checkout_url:KURSINHA_CHECKOUT_URL,proof_upload_enabled:false,proof_submitted_at:null}});
       }
       if (!subscriptionId) {
-        const createdSubscription = await sb("subscriptions",{method:"POST",body:JSON.stringify([{member_id:member.id,community_id:body.community_id,plan_id:plan.id,status:"active",starts_at:iso(now),expires_at:iso(expires),grace_ends_at:iso(grace),activated_at:iso(now)}]),headers:{Prefer:"return=representation"}});
+        const createdSubscription = await sb("subscriptions",{method:"POST",body:JSON.stringify([{member_id:member.id,community_id:body.community_id,plan_id:plan.id,status:"pending",starts_at:null,expires_at:null,grace_ends_at:null,activated_at:null,whatsapp_activated_at:null}]),headers:{Prefer:"return=representation"}});
         subscriptionId = createdSubscription[0].id;
       }
       const targets = [
@@ -1596,6 +1584,13 @@ export default async (request) => {
           name:target.group.name,
           kind:target.kind,
           status:membership.status === "joined" ? "joined" : "pending_invitation",
+        });
+      }
+      // Manual-only policy: cancel all queued add jobs so no worker can contact WhatsApp.
+      for (const target of targets) {
+        await sb("access_operations?member_id=eq."+member.id+"&whatsapp_group_id=eq."+target.group.id+"&operation_type=eq.add&status=in.(queued,retry_pending,processing)",{
+          method:"PATCH",body:JSON.stringify({status:"cancelled",next_retry_at:null,last_error:"Aguarda adição manual e confirmação pelo administrador; automação WhatsApp desativada.",updated_at:iso(now)}),
+          headers:{Prefer:"return=minimal"},
         });
       }
       const communityAccess = accessResults.find((item)=>item.kind==="community");
@@ -1674,25 +1669,12 @@ export default async (request) => {
       // and a real WhatsApp invite was sent to the participant instead.
       const communityInviteSent = !communityJoined && String(communityOperation?.external_operation_id || "").startsWith("invite-sent:");
       const retryError = String(communityOperation?.last_error || "").toLowerCase();
-      const communityRetrying = !communityJoined && !communityFailed && (
-        retryError.includes("rate-overlimit") || retryError.includes("limite do whatsapp")
-      );
-      const communityError = communityInviteSent
-        ? "As definições de privacidade do seu WhatsApp impedem a adição automática. Enviámos uma mensagem com instruções para ajustar temporariamente Definições > Privacidade > Grupos e um link seguro para continuar a inscrição existente. Não precisa de preencher os dados novamente."
-        : communityFailed
-        ? (communityOperation?.last_error || "O WhatsApp não conseguiu confirmar a adição deste número.")
-        : communityRetrying
-          ? "O WhatsApp está a limitar temporariamente os pedidos. A plataforma vai tentar novamente automaticamente; não precisa de fazer outra inscrição."
-          : null;
-      let communityInviteUrl = null;
-      if (communityJoined && mainGroup?.external_group_id) {
-        try {
-          const invite = await bridge(`/communities/${encodeURIComponent(mainGroup.external_group_id)}/invite-link`);
-          communityInviteUrl = invite?.invite_link || null;
-        } catch (error) {
-          console.warn("[registration-status] community invite link unavailable", error?.message || error);
-        }
-      }
+      const communityRetrying = false;
+      const communityManualPending = !communityJoined && communityMembership?.status === "pending_invitation";
+      const communityError = communityManualPending
+        ? "A sua inscrição está registada. Um administrador irá adicioná-lo manualmente à Comunidade e confirmar a entrada. Não precisa de preencher outra inscrição nem de procurar um link de convite."
+        : communityFailed ? (communityOperation?.last_error || "A equipa Encontre+ precisa de rever manualmente esta entrada.") : null;
+      const communityInviteUrl = null;
       const subgroupInviteUrls = [];
       const subgroupAccessReady = selectedSubgroups.length > 0 && selectedSubgroups.every((g)=>memberships.some((m)=>m.whatsapp_group_id===g.id && m.status==="joined"));
       const subgroupInvite = null;
@@ -1713,7 +1695,7 @@ export default async (request) => {
         payment,
         subscription:{status:sub.status,due_at:sub.expires_at},
         access:{
-          community:communityJoined ? "active" : communityInviteSent ? "invite_sent" : communityFailed ? "failed" : communityRetrying ? "retrying" : "pending",
+          community:communityJoined ? "active" : communityManualPending ? "awaiting_manual_confirmation" : communityFailed ? "failed" : "pending",
           community_joined_at:communityMembership?.joined_at || null,
           community_retry_at:communityRetrying ? communityOperation?.next_retry_at || null : null,
           community_error:communityError,
