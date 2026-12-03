@@ -1244,14 +1244,14 @@ export default async (request) => {
       const candidates=new Map();
       for(const item of (Array.isArray(found.subgroups)?found.subgroups:[])){
         const id=String(item.id||"");
-        if(id.endsWith("@g.us"))candidates.set(id,{...item,linked_parent_id:whatsappCommunityId});
+        if(id.endsWith("@g.us"))candidates.set(id,{...item,linked_parent_id:whatsappCommunityId,_discoveredInCommunity:true});
       }
       // The WhatsApp participating-groups snapshot can be briefly incomplete
       // after a member is added to a subgroup. Reconcile known JIDs as well,
       // using live group metadata rather than trusting the old cached list.
       for(const row of existingRows){
         if(row.external_group_id && !candidates.has(row.external_group_id)){
-          candidates.set(row.external_group_id,{id:row.external_group_id,subject:row.name,description:row.description,linked_parent_id:row.linked_parent_id});
+          candidates.set(row.external_group_id,{id:row.external_group_id,subject:row.name,description:row.description,linked_parent_id:row.linked_parent_id,_discoveredInCommunity:false});
         }
       }
       const existingByJid=new Map(existingRows.map(row=>[row.external_group_id,row]));
@@ -1273,8 +1273,8 @@ export default async (request) => {
           if(existing)await sb("whatsapp_groups?id=eq."+existing.id,{method:"PATCH",body:JSON.stringify({metadata_sync_status:"failed",metadata_sync_error:error,updated_at:now}),headers:{Prefer:"return=minimal"}});
           return {synced:false,member:false,error};
         }
-        if(groupType==="subgroup" && !liveParent && !expectedParent){
-          const error="WhatsApp não confirmou a Comunidade principal deste grupo.";
+        if(groupType==="subgroup" && !liveParent && item._discoveredInCommunity!==true){
+          const error="WhatsApp não confirmou ao vivo que este grupo continua ligado à Comunidade principal.";
           if(existing)await sb("whatsapp_groups?id=eq."+existing.id,{method:"PATCH",body:JSON.stringify({metadata_sync_status:"failed",metadata_sync_error:error,updated_at:now}),headers:{Prefer:"return=minimal"}});
           return {synced:false,member:false,error};
         }
@@ -1318,7 +1318,7 @@ export default async (request) => {
       }
       const communityPatch={whatsapp_community_id:whatsappCommunityId,updated_at:now};
       if(rootResult.synced){
-        const rootRows=await sb("whatsapp_groups?select=image_url&id=eq."+String((await sb("whatsapp_groups?select=id&external_group_id=eq."+encodeURIComponent(whatsappCommunityId)+"&community_id=eq."+communityId+"&limit=1"))[0]?.id||""));
+        const rootRows=await sb("whatsapp_groups?select=image_url&external_group_id=eq."+encodeURIComponent(whatsappCommunityId)+"&community_id=eq."+communityId+"&limit=1");
         if(rootRows[0])communityPatch.image_url=rootRows[0].image_url||null;
       }
       await sb("communities?id=eq."+communityId,{method:"PATCH",body:JSON.stringify(communityPatch),headers:{Prefer:"return=minimal"}});
