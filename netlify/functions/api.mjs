@@ -1173,7 +1173,7 @@ export default async (request) => {
     }
     if (path === "/admin/whatsapp/groups" && method === "GET") {
       const [groups,memberships,members]=await Promise.all([
-        sb("whatsapp_groups?select=id,name,description,external_group_id,group_type,sync_status,is_active,community_id,image_url,linked_parent_id&order=name.asc"),
+        sb("whatsapp_groups?select=id,name,description,external_group_id,group_type,sync_status,is_active,community_id,image_url,linked_parent_id,whatsapp_participants_count,whatsapp_participants_synced_at,admin_is_participant,admin_is_group_admin,metadata_sync_status,metadata_sync_error&order=name.asc"),
         sb("group_memberships?select=member_id,whatsapp_group_id,status,external_participant_id"),
         sb("members?select=id,full_name,phone_e164,phone,email"),
       ]);
@@ -1183,7 +1183,9 @@ export default async (request) => {
           const person=members.find((p)=>p.id===m.member_id);
           return person ? {id:person.id,name:person.full_name,phone:person.phone_e164 || person.phone,email:person.email,status:"joined"} : null;
         }).filter(Boolean),
-        participants_count:memberships.filter((m)=>m.whatsapp_group_id===g.id && m.status==="joined").length,
+        registered_members_count:memberships.filter((m)=>m.whatsapp_group_id===g.id && m.status==="joined").length,
+        participants_count:Number.isInteger(g.whatsapp_participants_count)?g.whatsapp_participants_count:memberships.filter((m)=>m.whatsapp_group_id===g.id && m.status==="joined").length,
+        participants_count_source:Number.isInteger(g.whatsapp_participants_count)?"whatsapp_live":"registered_memberships",
       })),community_participants:[],community_participants_available:false,community_participants_error:null,community_participants_checked_at:null});
     }
     if(path==="/admin/whatsapp/external-participants" && method==="GET") return json(200,await adminListExternalParticipants(q));
