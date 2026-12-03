@@ -1173,7 +1173,7 @@ export default async (request) => {
     }
     if (path === "/admin/whatsapp/groups" && method === "GET") {
       const [groups,memberships,members]=await Promise.all([
-        sb("whatsapp_groups?select=id,name,description,external_group_id,group_type,sync_status,is_active,community_id,image_url,linked_parent_id&order=name.asc"),
+        sb("whatsapp_groups?select=id,name,description,external_group_id,group_type,sync_status,is_active,community_id,image_url,linked_parent_id,whatsapp_participants_count,whatsapp_participants_synced_at,admin_is_participant,admin_is_group_admin,metadata_sync_status,metadata_sync_error&order=name.asc"),
         sb("group_memberships?select=member_id,whatsapp_group_id,status,external_participant_id"),
         sb("members?select=id,full_name,phone_e164,phone,email"),
       ]);
@@ -1183,7 +1183,9 @@ export default async (request) => {
           const person=members.find((p)=>p.id===m.member_id);
           return person ? {id:person.id,name:person.full_name,phone:person.phone_e164 || person.phone,email:person.email,status:"joined"} : null;
         }).filter(Boolean),
-        participants_count:memberships.filter((m)=>m.whatsapp_group_id===g.id && m.status==="joined").length,
+        registered_members_count:memberships.filter((m)=>m.whatsapp_group_id===g.id && m.status==="joined").length,
+        participants_count:Number.isInteger(g.whatsapp_participants_count)?g.whatsapp_participants_count:memberships.filter((m)=>m.whatsapp_group_id===g.id && m.status==="joined").length,
+        participants_count_source:Number.isInteger(g.whatsapp_participants_count)?"whatsapp_live":"registered_memberships",
       })),community_participants:[],community_participants_available:false,community_participants_error:null,community_participants_checked_at:null});
     }
     if(path==="/admin/whatsapp/external-participants" && method==="GET") return json(200,await adminListExternalParticipants(q));
@@ -1216,7 +1218,7 @@ export default async (request) => {
       if(connection.connection_status!=="connected" || !connection.is_admin_verified)return json(403,{message:"O número selecionado precisa estar ligado e validado como administrador antes de consultar as comunidades."});
       const live=await bridge("/status");
       if(live?.connected!==true)return json(409,{message:"A sessão do número selecionado não está ligada no WhatsApp."});
-      return json(200,await bridge("/communities"));
+      return json(200,await bridge("/communities?refresh_images=true"));
     }
     if(path==="/admin/whatsapp/sync" && method==="POST"){
       const body=await request.json().catch(()=>({}));
@@ -1238,32 +1240,107 @@ export default async (request) => {
       if(!found)return json(404,{message:"A Comunidade WhatsApp escolhida não foi encontrada na sessão do administrador selecionado. Atualiza a lista e tenta novamente."});
       if(found.isAdmin!==true)return json(403,{message:"O WhatsApp não confirmou permissões de administrador para esta comunidade. Nenhum grupo foi alterado."});
       const now=iso(new Date());
-      const syncOne=async(item,groupType,parentId,isMain=false)=>{
+      const existingRows=await sb("whatsapp_groups?select=id,name,description,external_group_id,group_type,community_id,is_active,sync_status,whatsapp_connection_id,image_url,linked_parent_id&community_id=eq."+communityId+"&group_type=eq.subgroup&sync_status=neq.removed");
+      const candidates=new Map();
+      for(const item of (Array.isArray(found.subgroups)?found.subgroups:[])){
+        const id=String(item.id||"");
+        if(id.endsWith("@g.us"))candidates.set(id,{...item,linked_parent_id:whatsappCommunityId,_discoveredInCommunity:true});
+      }
+      // The WhatsApp participating-groups snapshot can be briefly incomplete
+      // after a member is added to a subgroup. Reconcile known JIDs as well,
+      // using live group metadata rather than trusting the old cached list.
+      for(const row of existingRows){
+        if(row.external_group_id && !candidates.has(row.external_group_id)){
+          candidates.set(row.external_group_id,{id:row.external_group_id,subject:row.name,description:row.description,linked_parent_id:row.linked_parent_id,_discoveredInCommunity:false});
+        }
+      }
+      const existingByJid=new Map(existingRows.map(row=>[row.external_group_id,row]));
+      const syncItem=async(item,groupType,parentId)=>{
         const externalId=String(item.id||"");
-        if(!externalId.endsWith("@g.us"))return false;
-        const matches=await sb("whatsapp_groups?select=id,community_id,is_active,sync_status,whatsapp_connection_id&external_group_id=eq."+encodeURIComponent(externalId)+"&limit=5");
-        const existing=matches.find(row=>row.community_id===communityId);
-        if(matches.some(row=>row.community_id!==communityId))throw new Error("O grupo "+String(item.subject||externalId)+" já está associado a outra comunidade da plataforma. A sincronização foi interrompida para evitar misturar comunidades.");
-        const patch={whatsapp_connection_id:connection.id,community_id:communityId,external_group_id:externalId,name:String(item.subject||"Grupo WhatsApp").slice(0,160),description:item.description?String(item.description).slice(0,4000):null,group_type:groupType,linked_parent_id:parentId||null,sync_status:existing?.sync_status==="removed"?"removed":"synced",updated_at:now};
-        if(typeof item.profile_picture_url==="string"&&item.profile_picture_url)patch.image_url=item.profile_picture_url;
+        if(!externalId.endsWith("@g.us"))return {synced:false,member:false};
+        const existing=existingByJid.get(externalId)||null;
+        let diagnostic;
+        try{
+          diagnostic=await bridge("/groups/"+encodeURIComponent(externalId)+"/diagnostics");
+        }catch(error){
+          if(existing)await sb("whatsapp_groups?id=eq."+existing.id,{method:"PATCH",body:JSON.stringify({metadata_sync_status:"failed",metadata_sync_error:String(error?.message||"Falha ao consultar metadados reais do WhatsApp.").slice(0,300),updated_at:now}),headers:{Prefer:"return=minimal"}});
+          return {synced:false,member:false,error:String(error?.message||error)};
+        }
+        const liveParent=String(diagnostic.linkedParentId||"");
+        const expectedParent=String(parentId||"");
+        if(groupType==="subgroup" && liveParent && liveParent!==expectedParent){
+          const error="O JID devolveu outro linkedParent; a associação foi preservada sem alteração.";
+          if(existing)await sb("whatsapp_groups?id=eq."+existing.id,{method:"PATCH",body:JSON.stringify({metadata_sync_status:"failed",metadata_sync_error:error,updated_at:now}),headers:{Prefer:"return=minimal"}});
+          return {synced:false,member:false,error};
+        }
+        if(groupType==="subgroup" && !liveParent && item._discoveredInCommunity!==true){
+          const error="WhatsApp não confirmou ao vivo que este grupo continua ligado à Comunidade principal.";
+          if(existing)await sb("whatsapp_groups?id=eq."+existing.id,{method:"PATCH",body:JSON.stringify({metadata_sync_status:"failed",metadata_sync_error:error,updated_at:now}),headers:{Prefer:"return=minimal"}});
+          return {synced:false,member:false,error};
+        }
+        const isParticipant=diagnostic.connectedAccountIsParticipant===true;
+        const patch={
+          whatsapp_connection_id:connection.id,
+          community_id:communityId,
+          external_group_id:externalId,
+          name:String(diagnostic.subject||item.subject||existing?.name||"Grupo WhatsApp").slice(0,160),
+          description:diagnostic.description?String(diagnostic.description).slice(0,4000):null,
+          group_type:groupType,
+          linked_parent_id:groupType==="community"?null:(liveParent||expectedParent),
+          sync_status:existing?.sync_status==="removed"?"removed":"synced",
+          whatsapp_participants_count:Number.isInteger(diagnostic.participantCount)?diagnostic.participantCount:null,
+          whatsapp_participants_synced_at:now,
+          admin_is_participant:isParticipant,
+          admin_is_group_admin:diagnostic.connectedAccountIsAdmin===true,
+          metadata_sync_status:isParticipant?"verified":"not_member",
+          metadata_sync_error:null,
+          // A successful picture lookup returning null means the old cached URL
+          // is stale/broken; clear it so the panel shows its placeholder.
+          image_url:typeof diagnostic.profile_picture_url==="string"&&diagnostic.profile_picture_url?diagnostic.profile_picture_url:null,
+          updated_at:now,
+        };
         if(existing){
           await sb("whatsapp_groups?id=eq."+existing.id,{method:"PATCH",body:JSON.stringify(patch),headers:{Prefer:"return=minimal"}});
-          return false;
+        }else{
+          await sb("whatsapp_groups",{method:"POST",body:JSON.stringify([{...patch,is_active:groupType==="community",invite_link:null}]),headers:{Prefer:"return=minimal"}});
         }
-        await sb("whatsapp_groups",{method:"POST",body:JSON.stringify([{...patch,is_active:isMain,invite_link:null}]),headers:{Prefer:"return=minimal"}});
-        return true;
+        return {synced:true,member:isParticipant,participantCount:patch.whatsapp_participants_count};
       };
-      const mainCreated=await syncOne(found,"community",null,true);
-      let imported=mainCreated?1:0;
-      let subgroupCreated=0;
-      for(const subgroup of (Array.isArray(found.subgroups)?found.subgroups:[])){
-        if(await syncOne(subgroup,"subgroup",whatsappCommunityId,false)){imported++;subgroupCreated++;}
+      const rootResult=await syncItem(found,"community",null);
+      let subgroupSynced=0,subgroupMemberVerified=0,subgroupNotMember=0,subgroupFailed=0,participantCountsRefreshed=0;
+      for(const item of candidates.values()){
+        const result=await syncItem(item,"subgroup",whatsappCommunityId);
+        if(result.synced){
+          subgroupSynced++;
+          if(result.member)subgroupMemberVerified++;else subgroupNotMember++;
+          if(Number.isInteger(result.participantCount))participantCountsRefreshed++;
+        }else subgroupFailed++;
       }
       const communityPatch={whatsapp_community_id:whatsappCommunityId,updated_at:now};
-      if(typeof found.profile_picture_url==="string"&&found.profile_picture_url)communityPatch.image_url=found.profile_picture_url;
+      if(rootResult.synced){
+        const rootRows=await sb("whatsapp_groups?select=image_url&external_group_id=eq."+encodeURIComponent(whatsappCommunityId)+"&community_id=eq."+communityId+"&limit=1");
+        if(rootRows[0])communityPatch.image_url=rootRows[0].image_url||null;
+      }
       await sb("communities?id=eq."+communityId,{method:"PATCH",body:JSON.stringify(communityPatch),headers:{Prefer:"return=minimal"}});
-      await writeAudit(user,"whatsapp.community_resynced","community",communityId,{whatsapp_community_id:platform.whatsapp_community_id},{whatsapp_community_id:whatsappCommunityId,connection_id:connection.id,groups_seen:1+(found.subgroups||[]).length,groups_created:imported,images_refreshed:true});
-      return json(200,{groups_imported:imported,subgroups_imported:subgroupCreated,contacts_imported:0,participants_skipped:0,images_refreshed:true,community_name:found.subject,connection_id:connection.id,message:"Comunidade, subgrupos e imagens atualizados a partir do número administrador selecionado."});
+      const groupsSeen=(rootResult.synced?1:0)+subgroupSynced;
+      await writeAudit(user,"whatsapp.community_resynced", "community",communityId,
+        {whatsapp_community_id:platform.whatsapp_community_id},
+        {whatsapp_community_id:whatsappCommunityId,connection_id:connection.id,groups_seen:groupsSeen,subgroups_seen:candidates.size,subgroups_verified:subgroupMemberVerified,subgroups_not_member:subgroupNotMember,subgroups_failed:subgroupFailed,participant_counts_refreshed:participantCountsRefreshed,images_refresh_attempted:true,images_refreshed:rootResult.synced&&subgroupFailed===0});
+      return json(200,{
+        groups_imported:groupsSeen,
+        subgroups_imported:subgroupSynced,
+        subgroups_verified:subgroupMemberVerified,
+        subgroups_not_member:subgroupNotMember,
+        subgroups_failed:subgroupFailed,
+        participant_counts_refreshed:participantCountsRefreshed,
+        contacts_imported:0,
+        participants_skipped:0,
+        images_refresh_attempted:true,
+        images_refreshed:rootResult.synced&&subgroupFailed===0,
+        community_name:found.subject,
+        connection_id:connection.id,
+        message:"Reconciliação concluída: "+subgroupSynced+" subgrupos consultados; "+subgroupMemberVerified+" com o administrador confirmado; "+subgroupNotMember+" sem o administrador na lista; "+subgroupFailed+" com consulta falhada. Contagens e imagens foram atualizadas quando o WhatsApp respondeu. Membros e inscrições preservados."
+      });
     }
     if(path==="/admin/whatsapp/connect" || path==="/admin/whatsapp/qr" || path==="/admin/whatsapp/pairing-code" || path==="/admin/whatsapp/disconnect"){
       return json(423,{message:"Utiliza a gestão de perfis na aba Integração WhatsApp."});

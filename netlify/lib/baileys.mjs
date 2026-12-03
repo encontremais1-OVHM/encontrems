@@ -25,6 +25,7 @@ function normalizePath(path) {
   const groupParticipants = pathname.match(/^\/groups\/([^/]+)\/participants(?:\/(add|remove))?$/);
   const invite = pathname.match(/^\/(?:communities|groups)\/([^/]+)\/invite-link$/);
   const picture = pathname.match(/^\/groups\/([^/]+)\/profile-picture$/);
+  const groupDiagnostics = pathname.match(/^\/groups\/([^/]+)\/diagnostics$/);
   const connectionProfile = pathname.match(/^\/connections\/([0-9a-f-]{36})\/(connect|qr|pairing-code|disconnect|verify-admin)$/i);
 
   if (pathname === "/connections") return { path: "/connections", method: "GET" };
@@ -50,6 +51,7 @@ function normalizePath(path) {
     return { path: "/groups/" + encodeURIComponent(jid) + "/participants" + (action ? "/" + action : ""), method: action ? "POST" : "GET" };
   }
   if (invite) return { path: "/groups/" + encodeURIComponent(decodeURIComponent(invite[1])) + "/invite-link", method: "GET" };
+  if (groupDiagnostics) return { path: "/groups/" + encodeURIComponent(decodeURIComponent(groupDiagnostics[1])) + "/diagnostics", method: "GET" };
   if (picture) return { path: "/groups/" + encodeURIComponent(decodeURIComponent(picture[1])) + "/profile-picture", method: "GET" };
   if (pathname === "/messages/send") return { path: "/messages/send", method: "POST" };
   throw new Error("Operação WhatsApp não suportada pelo novo serviço: " + pathname);
@@ -77,6 +79,7 @@ function normalizeResponse(path, payload) {
   if (path === "/community/diagnostics") return data;
   if (/\/participants(?:\/(?:add|remove))?$/.test(path)) return { participants: data.participants || [], ...data };
   if (/\/invite-link$/.test(path)) return { invite_link: data.inviteLink || null };
+  if (/\/diagnostics$/.test(path)) return data;
   if (/\/profile-picture$/.test(path)) return { profile_picture_url: data.profilePictureUrl || null };
   return data;
 }
