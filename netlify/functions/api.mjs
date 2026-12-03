@@ -1209,8 +1209,64 @@ export default async (request) => {
       const result=await adminConfirmWhatsAppMembership(manualConfirm[1],body,user);
       return json(result.status,result.body);
     }
-    if(path==="/admin/whatsapp/connect" || path==="/admin/whatsapp/qr" || path==="/admin/whatsapp/pairing-code" || path==="/admin/whatsapp/disconnect" || path==="/admin/whatsapp/communities" || path==="/admin/whatsapp/sync"){
-      return json(423,{message:"A integração WhatsApp está suspensa por segurança. Utilize a confirmação manual e a importação de listas no painel; não será aberta nenhuma sessão nem feita consulta ao WhatsApp."});
+    if(path==="/admin/whatsapp/communities" && method==="GET"){
+      const selected=await sb("whatsapp_connections?select=id,community_id,connection_status,is_selected,is_admin_verified&is_selected=eq.true&limit=1");
+      const connection=selected[0];
+      if(!connection)return json(409,{message:"Seleciona primeiro um número administrador na aba Integração WhatsApp."});
+      if(connection.connection_status!=="connected" || !connection.is_admin_verified)return json(403,{message:"O número selecionado precisa estar ligado e validado como administrador antes de consultar as comunidades."});
+      const live=await bridge("/status");
+      if(live?.connected!==true)return json(409,{message:"A sessão do número selecionado não está ligada no WhatsApp."});
+      return json(200,await bridge("/communities"));
+    }
+    if(path==="/admin/whatsapp/sync" && method==="POST"){
+      const body=await request.json().catch(()=>({}));
+      const communityId=String(body.community_id||"");
+      const whatsappCommunityId=String(body.whatsapp_community_id||"");
+      if(!isUuid(communityId)||!whatsappCommunityId.endsWith("@g.us"))return json(422,{message:"Escolhe uma comunidade da plataforma e a Comunidade WhatsApp correspondente."});
+      const [selected,platformRows]=await Promise.all([
+        sb("whatsapp_connections?select=id,community_id,connection_status,is_selected,is_admin_verified&is_selected=eq.true&limit=1"),
+        sb("communities?select=id,name,status,whatsapp_community_id,image_url&id=eq."+communityId+"&status=eq.active&limit=1"),
+      ]);
+      const connection=selected[0],platform=platformRows[0];
+      if(!connection||!platform)return json(409,{message:"A comunidade ativa ou o perfil administrador selecionado não foi encontrado."});
+      if(connection.community_id!==communityId)return json(409,{message:"O número administrador selecionado está associado a outra comunidade da plataforma."});
+      if(connection.connection_status!=="connected"||!connection.is_admin_verified)return json(403,{message:"Liga e valida o número selecionado como administrador antes de sincronizar."});
+      const live=await bridge("/status");
+      if(live?.connected!==true)return json(409,{message:"A sessão do número selecionado não está ligada no WhatsApp."});
+      const discovery=await bridge("/communities?refresh_images=true");
+      const found=(discovery?.communities||[]).find(item=>String(item.id)===whatsappCommunityId);
+      if(!found)return json(404,{message:"A Comunidade WhatsApp escolhida não foi encontrada na sessão do administrador selecionado. Atualiza a lista e tenta novamente."});
+      if(found.isAdmin!==true)return json(403,{message:"O WhatsApp não confirmou permissões de administrador para esta comunidade. Nenhum grupo foi alterado."});
+      const now=iso(new Date());
+      const syncOne=async(item,groupType,parentId,isMain=false)=>{
+        const externalId=String(item.id||"");
+        if(!externalId.endsWith("@g.us"))return false;
+        const matches=await sb("whatsapp_groups?select=id,community_id,is_active,sync_status,whatsapp_connection_id&external_group_id=eq."+encodeURIComponent(externalId)+"&limit=5");
+        const existing=matches.find(row=>row.community_id===communityId);
+        if(matches.some(row=>row.community_id!==communityId))throw new Error("O grupo "+String(item.subject||externalId)+" já está associado a outra comunidade da plataforma. A sincronização foi interrompida para evitar misturar comunidades.");
+        const patch={whatsapp_connection_id:connection.id,community_id:communityId,external_group_id:externalId,name:String(item.subject||"Grupo WhatsApp").slice(0,160),description:item.description?String(item.description).slice(0,4000):null,group_type:groupType,linked_parent_id:parentId||null,sync_status:existing?.sync_status==="removed"?"removed":"synced",updated_at:now};
+        if(typeof item.profile_picture_url==="string"&&item.profile_picture_url)patch.image_url=item.profile_picture_url;
+        if(existing){
+          await sb("whatsapp_groups?id=eq."+existing.id,{method:"PATCH",body:JSON.stringify(patch),headers:{Prefer:"return=minimal"}});
+          return false;
+        }
+        await sb("whatsapp_groups",{method:"POST",body:JSON.stringify([{...patch,is_active:isMain,invite_link:null}]),headers:{Prefer:"return=minimal"}});
+        return true;
+      };
+      const mainCreated=await syncOne(found,"community",null,true);
+      let imported=mainCreated?1:0;
+      let subgroupCreated=0;
+      for(const subgroup of (Array.isArray(found.subgroups)?found.subgroups:[])){
+        if(await syncOne(subgroup,"subgroup",whatsappCommunityId,false)){imported++;subgroupCreated++;}
+      }
+      const communityPatch={whatsapp_community_id:whatsappCommunityId,updated_at:now};
+      if(typeof found.profile_picture_url==="string"&&found.profile_picture_url)communityPatch.image_url=found.profile_picture_url;
+      await sb("communities?id=eq."+communityId,{method:"PATCH",body:JSON.stringify(communityPatch),headers:{Prefer:"return=minimal"}});
+      await writeAudit(user,"whatsapp.community_resynced","community",communityId,{whatsapp_community_id:platform.whatsapp_community_id},{whatsapp_community_id:whatsappCommunityId,connection_id:connection.id,groups_seen:1+(found.subgroups||[]).length,groups_created:imported,images_refreshed:true});
+      return json(200,{groups_imported:imported,subgroups_imported:subgroupCreated,contacts_imported:0,participants_skipped:0,images_refreshed:true,community_name:found.subject,connection_id:connection.id,message:"Comunidade, subgrupos e imagens atualizados a partir do número administrador selecionado."});
+    }
+    if(path==="/admin/whatsapp/connect" || path==="/admin/whatsapp/qr" || path==="/admin/whatsapp/pairing-code" || path==="/admin/whatsapp/disconnect"){
+      return json(423,{message:"Utiliza a gestão de perfis na aba Integração WhatsApp."});
     }
     const groupRestore = path.match(/^\/admin\/whatsapp\/groups\/([0-9a-f-]{36})\/restore$/i);
     if (groupRestore && method === "POST") {
