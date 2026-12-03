@@ -26,7 +26,7 @@ function GruposPage() {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [syncCommunity, setSyncCommunity] = useState("");
   const [syncWhatsAppCommunityId, setSyncWhatsAppCommunityId] = useState("");
-  const [syncResult, setSyncResult] = useState<{ groups_imported: number; subgroups_imported: number; contacts_imported: number; participants_skipped: number } | null>(null);
+  const [syncResult, setSyncResult] = useState<{ groups_imported: number; subgroups_imported: number; contacts_imported: number; participants_skipped: number; images_refreshed?: boolean; message?: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [showRemoved, setShowRemoved] = useState(false);
