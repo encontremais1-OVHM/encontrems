@@ -44,6 +44,26 @@ function GruposPage() {
   });
   const selectedConnection = (whatsappConnections.data?.data ?? []).find(item => item.is_selected) ?? null;
   const selectedAdminReady = Boolean(selectedConnection?.runtime?.connected && selectedConnection.is_admin_verified);
+  // Re-verify from live WhatsApp metadata when the selected session is connected
+  // but the persisted admin flag is stale/false. Never set the flag in the UI.
+  const verifyAdmin = useMutation({
+    mutationFn: () => {
+      if (!selectedConnection) throw new Error("Seleciona primeiro um perfil WhatsApp.");
+      return apiRequest<{ data?: { isAdmin?: boolean; communityName?: string } }>(
+        "/admin/whatsapp/connections/" + selectedConnection.id + "/verify-admin",
+        { method: "POST" },
+      );
+    },
+    onSuccess: async (result) => {
+      setActionError(null);
+      setActionNotice(result.data?.isAdmin
+        ? "O WhatsApp confirmou a conta como administradora da comunidade " + (result.data.communityName || "Encontre+") + "."
+        : "O WhatsApp não confirmou permissões de administrador.");
+      await whatsappConnections.refetch();
+      void client.invalidateQueries({ queryKey: ["whatsapp", "communities"] });
+    },
+    onError: error => setActionError(describeApiError(error)),
+  });
   const whatsappCommunities = useQuery({
     queryKey: ["whatsapp", "communities"],
     queryFn: () => apiRequest<{ communities: WhatsAppCommunity[] }>("/admin/whatsapp/communities"),
@@ -134,7 +154,7 @@ function GruposPage() {
         <p className="mt-1 text-sm text-muted-foreground">A associação guardada é recuperada automaticamente. A lista e a sincronização são executadas pelo mesmo número administrador selecionado e validado na aba Integração WhatsApp. A atualização também renova as imagens da Comunidade e dos subgrupos.</p>
       </div>
       <div className="rounded-lg border bg-muted/30 p-3 text-sm">
-        {selectedAdminReady ? <><p className="font-semibold text-foreground">Administrador ativo e validado</p><p className="mt-1 text-muted-foreground">{selectedConnection?.name} · {selectedConnection?.phone_e164 || selectedConnection?.runtime?.phone || "Número identificado na sessão"}</p></> : <><p className="font-semibold text-foreground">É necessário selecionar e validar um administrador</p><p className="mt-1 text-muted-foreground">Abre Integração WhatsApp, seleciona um perfil ligado e confirma que é administrador da Comunidade Encontre +.</p></>}
+        {selectedAdminReady ? <><p className="font-semibold text-foreground">Administrador ativo e validado</p><p className="mt-1 text-muted-foreground">{selectedConnection?.name} · {selectedConnection?.phone_e164 || selectedConnection?.runtime?.phone || "Número identificado na sessão"}</p></> : selectedConnection?.runtime?.connected ? <><p className="font-semibold text-foreground">Sessão ligada — falta confirmar a permissão de administrador</p><p className="mt-1 text-muted-foreground">{selectedConnection.name} · {selectedConnection.phone_e164 || selectedConnection.runtime.phone || "Número identificado na sessão"}. A confirmação será feita agora consultando a Comunidade real no WhatsApp; o painel não irá marcar o perfil manualmente.</p><Button size="sm" onClick={() => verifyAdmin.mutate()} disabled={verifyAdmin.isPending}>{verifyAdmin.isPending ? "A verificar no WhatsApp…" : "Confirmar administrador no WhatsApp"}</Button></> : <><p className="font-semibold text-foreground">É necessário ligar o perfil administrador</p><p className="mt-1 text-muted-foreground">Abre Integração WhatsApp, seleciona o perfil desta comunidade e liga a sessão. Depois, confirma a permissão real de administrador.</p></>}
       </div>
       <div className="grid gap-3 md:grid-cols-2">
         <div className="space-y-1.5">
