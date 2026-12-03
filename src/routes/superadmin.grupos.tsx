@@ -12,7 +12,8 @@ import { formatPhone } from "@/lib/format";
 
 type GroupContact = { id: string; name: string; phone: string; email: string | null; status: string };
 type Community = { id: string; name: string; status: string; archived_at?: string | null };
-type WhatsAppCommunity = { id: string; subject: string; description: string | null; profile_picture_url: string | null; isAdmin: boolean; subgroups: Array<{ id: string; subject: string; profile_picture_url: string | null }> };
+type WhatsAppCommunity = { id: string; subject: string; description: string | null; profile_picture_url: string | null; isAdmin: boolean; admin_status?: string; subgroups: Array<{ id: string; subject: string; description?: string | null; profile_picture_url: string | null }> };
+type WhatsAppConnection = { id: string; name: string; community_id: string; connection_status: string; phone_e164: string | null; is_selected: boolean; is_admin_verified: boolean; runtime: { connected: boolean; state: string; phone?: string | null } | null };
 type WhatsAppGroup = { id: string; name: string; description: string | null; external_group_id: string; community_id: string; group_type: "community" | "subgroup"; sync_status: string; is_active: boolean; image_url: string | null; linked_parent_id: string | null; participants: GroupContact[]; participants_count: number };
 
 export const Route = createFileRoute("/superadmin/grupos")({
@@ -32,18 +33,22 @@ function GruposPage() {
 
   const query = useQuery({ queryKey: ["whatsapp", "groups"], queryFn: () => apiRequest<{ data: WhatsAppGroup[] }>("/admin/whatsapp/groups"), retry: 1, staleTime: 60_000, refetchOnWindowFocus: false });
   const communities = useQuery({ queryKey: ["admin", "resource", "communities"], queryFn: () => apiRequest<{ data: Community[] }>("/admin/resources/communities"), retry: 1, staleTime: 60_000, refetchOnWindowFocus: false });
-  const whatsappStatus = useQuery({
-    queryKey: ["whatsapp", "status"],
-    queryFn: () => apiRequest<{ connected: boolean; state: string }>("/admin/whatsapp/status"),
+  // The Groups page must use the exact same selected administrator profile as
+  // the access worker and Integration page, never the legacy singleton session.
+  const whatsappConnections = useQuery({
+    queryKey: ["whatsapp", "connections"],
+    queryFn: () => apiRequest<{ data: WhatsAppConnection[] }>("/admin/whatsapp/connections"),
     retry: 1,
     refetchInterval: 5000,
     refetchOnWindowFocus: true,
   });
+  const selectedConnection = (whatsappConnections.data?.data ?? []).find(item => item.is_selected) ?? null;
+  const selectedAdminReady = Boolean(selectedConnection?.runtime?.connected && selectedConnection.is_admin_verified);
   const whatsappCommunities = useQuery({
     queryKey: ["whatsapp", "communities"],
     queryFn: () => apiRequest<{ communities: WhatsAppCommunity[] }>("/admin/whatsapp/communities"),
-    enabled: Boolean(whatsappStatus.data?.connected),
-    retry: 1,
+    enabled: selectedAdminReady,
+    retry: false,
     staleTime: 30_000,
     refetchOnWindowFocus: true,
   });
@@ -52,7 +57,7 @@ function GruposPage() {
   // The database mapping is the source of truth; a reload must not require a new sync.
   useEffect(() => {
     if (syncCommunity || syncWhatsAppCommunityId || !query.data?.data?.length) return;
-    const activePlatformCommunityIds = new Set((communities.data?.data ?? []).filter(item => !item.archived_at).map(item => item.id));
+    const activePlatformCommunityIds = new Set((communities.data?.data ?? []).filter(item => item.status === "active" && !item.archived_at).map(item => item.id));
     const container = query.data.data.find(group =>
       group.group_type === "community" &&
       group.sync_status !== "removed" &&
@@ -67,13 +72,15 @@ function GruposPage() {
   }, [query.data, communities.data, syncCommunity, syncWhatsAppCommunityId]);
 
   const sync = useMutation({
-    mutationFn: () => apiRequest<{ groups_imported: number; subgroups_imported: number; contacts_imported: number; participants_skipped: number }>("/admin/whatsapp/sync", {
+    mutationFn: () => apiRequest<{ groups_imported: number; subgroups_imported: number; contacts_imported: number; participants_skipped: number; images_refreshed?: boolean; community_name?: string; message?: string }>("/admin/whatsapp/sync", {
       method: "POST",
       body: { community_id: syncCommunity, whatsapp_community_id: syncWhatsAppCommunityId },
     }),
     onSuccess: data => {
       setSyncResult(data);
       void query.refetch();
+      void client.invalidateQueries({ queryKey: ["whatsapp", "communities"] });
+      void client.invalidateQueries({ queryKey: ["whatsapp", "connections"] });
       void client.invalidateQueries({ queryKey: ["admin", "resource", "communities"] });
       void client.invalidateQueries({ queryKey: ["admin", "members"] });
       void client.invalidateQueries({ queryKey: ["public", "communities"] });
@@ -106,6 +113,7 @@ function GruposPage() {
     onError:error=>setActionError(describeApiError(error)),
   });
   const visibleGroups=(query.data?.data??[]).filter(group=>showRemoved||group.sync_status!=="removed");
+  const activePlatformCommunities=(communities.data?.data??[]).filter(item=>item.status==="active"&&!item.archived_at);
 
   return <div className="space-y-6">
     <PageHeader title="Comunidades e grupos WhatsApp" description="Associe uma Comunidade verdadeira do WhatsApp a cada comunidade da plataforma. Os grupos internos ligados a ela serão importados como subgrupos selecionáveis." />
@@ -115,7 +123,7 @@ function GruposPage() {
     </div>
     {query.isError && <ApiErrorNotice message={describeApiError(query.error)} onRetry={() => query.refetch()} />}
     {communities.isError && <ApiErrorNotice message={describeApiError(communities.error)} onRetry={() => communities.refetch()} />}
-    {whatsappStatus.isError && <ApiErrorNotice message={describeApiError(whatsappStatus.error)} onRetry={() => whatsappStatus.refetch()} />}
+    {whatsappConnections.isError && <ApiErrorNotice message={describeApiError(whatsappConnections.error)} onRetry={() => whatsappConnections.refetch()} />}
     {whatsappCommunities.isError && <ApiErrorNotice message={describeApiError(whatsappCommunities.error)} onRetry={() => whatsappCommunities.refetch()} />}
     {actionError && <ApiErrorNotice message={actionError} onRetry={() => setActionError(null)} />}
     {actionNotice && <p className="rounded-lg border border-success/30 bg-success/5 px-4 py-3 text-sm text-success">{actionNotice}</p>}
@@ -123,20 +131,23 @@ function GruposPage() {
     <section className="rounded-xl border bg-card p-5 shadow-card space-y-4">
       <div>
         <h2 className="font-semibold text-foreground">Sincronizar uma Comunidade WhatsApp</h2>
-        <p className="mt-1 text-sm text-muted-foreground">A associação já guardada é recuperada automaticamente quando abre esta página. As comunidades disponíveis são carregadas da conta WhatsApp ligada; primeiro ligue a sessão no separador Integração com o WhatsApp.</p>
+        <p className="mt-1 text-sm text-muted-foreground">A associação guardada é recuperada automaticamente. A lista e a sincronização são executadas pelo mesmo número administrador selecionado e validado na aba Integração WhatsApp. A atualização também renova as imagens da Comunidade e dos subgrupos.</p>
+      </div>
+      <div className="rounded-lg border bg-muted/30 p-3 text-sm">
+        {selectedAdminReady ? <><p className="font-semibold text-foreground">Administrador ativo e validado</p><p className="mt-1 text-muted-foreground">{selectedConnection?.name} · {selectedConnection?.phone_e164 || selectedConnection?.runtime?.phone || "Número identificado na sessão"}</p></> : <><p className="font-semibold text-foreground">É necessário selecionar e validar um administrador</p><p className="mt-1 text-muted-foreground">Abre Integração WhatsApp, seleciona um perfil ligado e confirma que é administrador da Comunidade Encontre +.</p></>}
       </div>
       <div className="grid gap-3 md:grid-cols-2">
         <div className="space-y-1.5">
           <label className="text-sm font-medium text-foreground">Comunidade da plataforma</label>
           <Select value={syncCommunity} onValueChange={setSyncCommunity}>
             <SelectTrigger><SelectValue placeholder="Escolha a comunidade" /></SelectTrigger>
-            <SelectContent>{(communities.data?.data ?? []).filter(c => !c.archived_at).map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+            <SelectContent>{activePlatformCommunities.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
           </Select>
         </div>
         <div className="space-y-1.5">
           <label className="text-sm font-medium text-foreground">Comunidade encontrada no WhatsApp</label>
           <Select value={syncWhatsAppCommunityId} onValueChange={setSyncWhatsAppCommunityId}>
-            <SelectTrigger disabled={!whatsappStatus.data?.connected}><SelectValue placeholder={whatsappStatus.data?.connected ? "Escolha a Comunidade WhatsApp" : "Ligue primeiro o WhatsApp"} /></SelectTrigger>
+            <SelectTrigger disabled={!selectedAdminReady}><SelectValue placeholder={selectedAdminReady ? "Escolha a Comunidade WhatsApp" : "Valide primeiro o administrador"} /></SelectTrigger>
             <SelectContent>
               {(whatsappCommunities.data?.communities ?? []).map(item => <SelectItem key={item.id} value={item.id} disabled={!item.isAdmin}>{item.subject}{item.isAdmin ? " · Administrador" : " · Sem permissões de administrador"}</SelectItem>)}
             </SelectContent>
@@ -151,13 +162,13 @@ function GruposPage() {
         </div> : null;
       })()}
       <div className="flex justify-end">
-        <Button onClick={() => sync.mutate()} disabled={!whatsappStatus.data?.connected || !syncCommunity || !syncWhatsAppCommunityId || sync.isPending || whatsappCommunities.isPending}>
+        <Button onClick={() => sync.mutate()} disabled={!selectedAdminReady || !syncCommunity || !syncWhatsAppCommunityId || sync.isPending || whatsappCommunities.isPending}>
           {sync.isPending ? <RefreshCw className="animate-spin" /> : <RefreshCw />}
-          {sync.isPending ? "A sincronizar…" : "Sincronizar Comunidade"}
+          {sync.isPending ? "A sincronizar e atualizar imagens…" : "Sincronizar e atualizar imagens"}
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">Os grupos importados começam ocultos. Depois, ative a Comunidade e os subgrupos que pretende mostrar no formulário de inscrição.</p>
-      {syncResult && <p className="text-sm text-success">{syncResult.groups_imported} elementos sincronizados, incluindo {syncResult.subgroups_imported} subgrupos · {syncResult.contacts_imported} participações registadas · {syncResult.participants_skipped} contactos ignorados.</p>}
+      {syncResult && <p className="text-sm text-success">{syncResult.message || (syncResult.groups_imported + " novos elementos sincronizados, incluindo " + syncResult.subgroups_imported + " subgrupos.")} {syncResult.images_refreshed ? "As imagens da Comunidade e dos subgrupos também foram atualizadas." : ""}</p>}
     </section>
 
     <div className="space-y-3">
@@ -171,7 +182,7 @@ function GruposPage() {
         </button>
         {expanded === group.id && <div className="space-y-4 border-t p-4">
           {group.sync_status==="removed"?<div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/40 p-3"><p className="text-sm text-muted-foreground">{communities.data?.data.find(item=>item.id===group.community_id)?.archived_at?"A comunidade associada está arquivada. Restaure primeiro a comunidade na aba Comunidades.":"Removido apenas do catálogo da plataforma. Os membros, subscrições e o grupo real no WhatsApp foram preservados."}</p><Button size="sm" variant="outline" disabled={restoreGroup.isPending||Boolean(communities.data?.data.find(item=>item.id===group.community_id)?.archived_at)} onClick={()=>restoreGroup.mutate(group.id)}><RotateCcw className="size-4"/>Restaurar registo</Button></div>:<><div className="grid gap-3 sm:grid-cols-3">
-            <div className="space-y-1.5"><label className="text-xs font-semibold text-muted-foreground">Comunidade da plataforma</label><Select value={group.community_id} onValueChange={community_id => saveGroup.mutate({ id: group.id, community_id, group_type: group.group_type, is_active: group.is_active })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{(communities.data?.data ?? []).filter(c => !c.archived_at).map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent></Select></div>
+            <div className="space-y-1.5"><label className="text-xs font-semibold text-muted-foreground">Comunidade da plataforma</label><Select value={group.community_id} onValueChange={community_id => saveGroup.mutate({ id: group.id, community_id, group_type: group.group_type, is_active: group.is_active })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{activePlatformCommunities.map(c => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent></Select></div>
             <div className="space-y-1.5"><label className="text-xs font-semibold text-muted-foreground">Tipo de elemento</label><div className="flex h-10 items-center"><Badge variant={group.group_type === "community" ? "success" : "neutral"}>{group.group_type === "community" ? "Comunidade WhatsApp" : "Grupo interno"}</Badge></div></div>
             <div className="flex items-end"><Button className="w-full" variant={group.is_active ? "outline" : "default"} disabled={saveGroup.isPending} onClick={() => saveGroup.mutate({ id: group.id, community_id: group.community_id, group_type: group.group_type, is_active: !group.is_active })}>{group.is_active ? "Ocultar nas inscrições" : "Disponibilizar nas inscrições"}</Button></div>
           </div>
