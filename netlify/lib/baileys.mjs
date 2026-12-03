@@ -42,7 +42,7 @@ function normalizePath(path) {
   if (pathname === "/qr") return { path: "/session/qr", method: "GET" };
   if (pathname === "/pairing-code") return { path: "/session/pairing-code", method: "POST" };
   if (pathname === "/disconnect") return { path: "/session/logout", method: "POST" };
-  if (pathname === "/communities") return { path: "/communities", method: "GET" };
+  if (pathname === "/communities") return { path: url.searchParams.get("refresh_images") === "true" ? "/communities?refresh_images=true" : "/communities", method: "GET" };
   if (communityParticipants || groupParticipants) {
     const match = communityParticipants || groupParticipants;
     const jid = decodeURIComponent(match[1]);
@@ -73,7 +73,7 @@ function normalizeResponse(path, payload) {
   }
   if (path === "/qr") return { qr_data_url: data.qrDataUrl, expires_in_seconds: data.expiresInSeconds || 60 };
   if (path === "/pairing-code") return { pairing_code: data.pairingCode };
-  if (path === "/communities") return { communities: data.communities || [] };
+  if (path.startsWith("/communities")) return { communities: data.communities || [] };
   if (path === "/community/diagnostics") return data;
   if (/\/participants(?:\/(?:add|remove))?$/.test(path)) return { participants: data.participants || [], ...data };
   if (/\/invite-link$/.test(path)) return { invite_link: data.inviteLink || null };
