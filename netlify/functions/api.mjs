@@ -1218,7 +1218,7 @@ export default async (request) => {
       if(connection.connection_status!=="connected" || !connection.is_admin_verified)return json(403,{message:"O número selecionado precisa estar ligado e validado como administrador antes de consultar as comunidades."});
       const live=await bridge("/status");
       if(live?.connected!==true)return json(409,{message:"A sessão do número selecionado não está ligada no WhatsApp."});
-      return json(200,await bridge("/communities"));
+      return json(200,await bridge("/communities?refresh_images=true"));
     }
     if(path==="/admin/whatsapp/sync" && method==="POST"){
       const body=await request.json().catch(()=>({}));
@@ -1325,7 +1325,7 @@ export default async (request) => {
       const groupsSeen=(rootResult.synced?1:0)+subgroupSynced;
       await writeAudit(user,"whatsapp.community_resynced", "community",communityId,
         {whatsapp_community_id:platform.whatsapp_community_id},
-        {whatsapp_community_id:whatsappCommunityId,connection_id:connection.id,groups_seen:groupsSeen,subgroups_seen:candidates.size,subgroups_verified:subgroupMemberVerified,subgroups_not_member:subgroupNotMember,subgroups_failed:subgroupFailed,participant_counts_refreshed:participantCountsRefreshed,images_refreshed:true});
+        {whatsapp_community_id:whatsappCommunityId,connection_id:connection.id,groups_seen:groupsSeen,subgroups_seen:candidates.size,subgroups_verified:subgroupMemberVerified,subgroups_not_member:subgroupNotMember,subgroups_failed:subgroupFailed,participant_counts_refreshed:participantCountsRefreshed,images_refresh_attempted:true,images_refreshed:rootResult.synced&&subgroupFailed===0});
       return json(200,{
         groups_imported:groupsSeen,
         subgroups_imported:subgroupSynced,
@@ -1335,10 +1335,11 @@ export default async (request) => {
         participant_counts_refreshed:participantCountsRefreshed,
         contacts_imported:0,
         participants_skipped:0,
-        images_refreshed:true,
+        images_refresh_attempted:true,
+        images_refreshed:rootResult.synced&&subgroupFailed===0,
         community_name:found.subject,
         connection_id:connection.id,
-        message:"Reconciliação concluída: grupos consultados no WhatsApp, participação do administrador, contagens e imagens atualizadas. Os membros e inscrições da plataforma não foram alterados."
+        message:"Reconciliação concluída: "+subgroupSynced+" subgrupos consultados; "+subgroupMemberVerified+" com o administrador confirmado; "+subgroupNotMember+" sem o administrador na lista; "+subgroupFailed+" com consulta falhada. Contagens e imagens foram atualizadas quando o WhatsApp respondeu. Membros e inscrições preservados."
       });
     }
     if(path==="/admin/whatsapp/connect" || path==="/admin/whatsapp/qr" || path==="/admin/whatsapp/pairing-code" || path==="/admin/whatsapp/disconnect"){
