@@ -50,7 +50,9 @@ function WhatsAppIntegrationPage() {
     retry: false,
   });
 
-  const communityRows = communities.data?.data || [];
+  // The generic Superadmin community resource intentionally includes archived
+  // records for administration. The connection picker must show active ones only.
+  const communityRows = (communities.data?.data || []).filter((community) => community.status === "active");
   const connections = useQuery({
     queryKey: ["whatsapp-admin-connections"],
     queryFn: () => apiRequest<ConnectionsResponse>("/admin/whatsapp/connections"),
@@ -197,9 +199,15 @@ function WhatsAppIntegrationPage() {
                 </div>
                 {connection.last_error && <p className="text-xs text-warning">{connection.last_error}</p>}
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" onClick={() => connect.mutate(connection.id)} disabled={isBusy}>
+                  <Button
+                    size="sm"
+                    onClick={() => connect.mutate(connection.id)}
+                    disabled={isBusy || (connection.is_selected && (connection.runtime?.connected === true || connection.runtime?.state === "connecting" || connection.runtime?.state === "qr"))}
+                  >
                     {connect.isPending && connect.variables === connection.id ? <Loader2 className="animate-spin" /> : <MessageCircle />}
-                    {connection.is_selected ? "Reconectar este número" : "Selecionar e ligar"}
+                    {connection.is_selected
+                      ? connection.runtime?.connected ? "Número já ligado" : connection.runtime?.state === "connecting" || connection.runtime?.state === "qr" ? "A ligar…" : "Reconectar este número"
+                      : "Selecionar e ligar"}
                   </Button>
                   {connection.is_selected && connection.runtime?.connected && (
                     <Button size="sm" variant="outline" onClick={() => verifyAdmin.mutate(connection.id)} disabled={isBusy || connection.is_admin_verified}>
