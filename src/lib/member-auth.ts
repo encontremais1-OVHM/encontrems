@@ -63,7 +63,6 @@ export async function signUpWithEmail(email: string, phoneDigits: string, passwo
     email: email.trim().toLowerCase(),
     password,
     data: { full_name: fullName, phone: `+${phoneDigits}` },
-    email_redirect_to: "https://encontre.digital/app",
   });
   if (result.session) saveSession(result.session);
   return { needsEmailConfirmation: !result.session, user: result.user };
