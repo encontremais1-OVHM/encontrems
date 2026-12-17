@@ -103,6 +103,8 @@ function MemberApp() {
               const metadata = user.user_metadata || {};
               const profileName = String(metadata.full_name || "").trim();
               const profilePhone = phoneDigits(String(metadata.phone || ""));
+              setFullName(profileName);
+              setPhone(profilePhone);
               if (profileName.length >= 3 && /^244\d{9}$/.test(profilePhone)) {
                 await registerMemberProfile({ full_name: profileName, phone: profilePhone, city: "", province: "", accepted_terms: true });
                 await refresh();
