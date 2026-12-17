@@ -23,20 +23,17 @@ export function PublicHeader() {
           >
             Explorar comunidades
           </Link>
-          <Link
-            to="/inscricao/estado"
-            className="rounded-md px-3 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:text-foreground data-[status=active]:text-foreground"
-          >
-            Consultar inscrição
-          </Link>
         </nav>
 
         <div className="flex items-center gap-2">
           <Button variant="outline" className="hidden sm:inline-flex md:hidden lg:inline-flex" asChild>
             <Link to="/comunidades">Explorar comunidades</Link>
           </Button>
+          <Button variant="outline" asChild className="font-semibold">
+            <Link to="/app?auth=signup">Criar conta</Link>
+          </Button>
           <Button asChild className="font-semibold">
-            <Link to="/app">Criar conta / Entrar</Link>
+            <Link to="/app?auth=login">Entrar</Link>
           </Button>
 
           <Sheet open={open} onOpenChange={setOpen}>
@@ -50,8 +47,8 @@ export function PublicHeader() {
               <nav className="mt-10 flex flex-col gap-1" aria-label="Menu">
                 {[
                   { to: "/comunidades", label: "Explorar comunidades" },
-                  { to: "/app", label: "Criar conta / Entrar" },
-                  { to: "/inscricao/estado", label: "Consultar inscrição" },
+                  { to: "/app?auth=signup", label: "Criar conta" },
+                  { to: "/app?auth=login", label: "Entrar" },
                 ].map((item) => (
                   <Link
                     key={item.to}
