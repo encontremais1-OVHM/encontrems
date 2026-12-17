@@ -135,7 +135,8 @@ function MemberApp() {
     e.preventDefault();
     const normalized = phoneDigits(phone);
     if (!/^244\d{9}$/.test(normalized)) { setError("Indica um número angolano válido, por exemplo 923 000 000."); return; }
-    if (password.length < 8) { setError("A palavra-passe deve ter pelo menos 8 caracteres."); return; }\n    if (!acceptedTerms) { setError("Tens de aceitar os termos de utilização e a política de privacidade."); return; }
+    if (password.length < 8) { setError("A palavra-passe deve ter pelo menos 8 caracteres."); return; }
+    if (!acceptedTerms) { setError("Tens de aceitar os termos de utilização e a política de privacidade."); return; }
     setBusy(true); setError("");
     try {
       const result = await signUpWithPhone(normalized, password, fullName.trim());
