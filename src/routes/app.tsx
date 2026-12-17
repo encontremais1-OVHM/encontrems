@@ -32,7 +32,13 @@ export const Route = createFileRoute("/app")({
 type Mode = "checking" | "welcome" | "signup" | "otp" | "login" | "profile" | "app";
 type Tab = "home" | "communities" | "publish" | "messages" | "profile";
 
-const featureItems: Array<{ icon: LucideIcon; label: string }> = [\n  { icon: Users, label: "Comunidades" },\n  { icon: Store, label: "Negócios" },\n  { icon: Handshake, label: "Parcerias" },\n];\n\nconst navItems: Array<{ id: Tab; label: string; icon: LucideIcon }> = [
+const featureItems: Array<{ icon: LucideIcon; label: string }> = [
+  { icon: Users, label: "Comunidades" },
+  { icon: Store, label: "Negócios" },
+  { icon: Handshake, label: "Parcerias" },
+];
+
+const navItems: Array<{ id: Tab; label: string; icon: LucideIcon }> = [
   { id: "home", label: "Início", icon: Home },
   { id: "communities", label: "Comunidades", icon: Users },
   { id: "publish", label: "Publicar", icon: Plus },
