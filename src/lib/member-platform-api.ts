@@ -81,7 +81,7 @@ async function request<T>(action: string, options: { method?: "GET" | "POST"; bo
   return payload as T;
 }
 
-export const registerMemberProfile = (body: { full_name: string; city: string; province: string }) =>
+export const registerMemberProfile = (body: { full_name: string; city: string; province: string; accepted_terms: true }) =>
   request<{ profile: PlatformProfile }>("register-profile", { method: "POST", body });
 export const getPlatformBootstrap = () => request<PlatformBootstrap>("bootstrap");
 export const joinCommunity = (community_id: string) => request("join-community", { method: "POST", body: { community_id } });
