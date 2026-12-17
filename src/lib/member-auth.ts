@@ -65,6 +65,10 @@ export async function signUpWithPhone(phoneDigits: string, password: string, ful
     data: { full_name: fullName },
   });
   if (result.session) saveSession(result.session);
+  if (result.session && !result.user?.phone_confirmed_at) {
+    clearMemberSession();
+    throw new Error("A confirmação de telefone está desativada no Supabase. Ativa a confirmação por SMS e configura um fornecedor de mensagens antes de abrir o registo.");
+  }
   return { phone, needsOtp: !result.session, user: result.user };
 }
 
