@@ -253,9 +253,14 @@ function Home() {
               <p className="mt-6 text-lg font-extrabold text-foreground">
                 Juntos, podemos chegar mais longe do que chegaríamos sozinhos.
               </p>
-              <Button asChild size="lg" className="mt-7 h-12 px-7 font-semibold">
-                <Link to="/inscricao">Juntar-me à Encontre + <ArrowUpRight /></Link>
-              </Button>
+              <div className="mt-7 flex flex-col gap-3 sm:flex-row">
+                <Button asChild size="lg" className="h-12 px-7 font-semibold">
+                  <Link to="/app?auth=signup">Criar conta</Link>
+                </Button>
+                <Button asChild size="lg" variant="outline" className="h-12 px-7 font-semibold">
+                  <Link to="/app?auth=login">Entrar</Link>
+                </Button>
+              </div>
             </div>
           </div>
         </section>
@@ -379,11 +384,7 @@ function Home() {
             <div>
               <h2 className="text-2xl font-black sm:text-3xl">Faça parte da cadeia. Encontre mais oportunidades.</h2>
               <p className="mt-2 text-sm text-primary-foreground/80">
-                Já se inscreveu?{" "}
-                <Link to="/inscricao/estado" className="font-semibold underline underline-offset-4">
-                  Consulte o estado da inscrição
-                </Link>
-                .
+                Crie a sua conta ou entre para descobrir comunidades e oportunidades.
               </p>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row">
