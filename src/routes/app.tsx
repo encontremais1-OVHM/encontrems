@@ -342,7 +342,7 @@ function AuthScreen(props: {
               <Field label="Nome completo"><Input required minLength={3} value={props.fullName} onChange={(e) => props.setFullName(e.target.value)} placeholder="Como te chamas?" autoComplete="name"/></Field>
               <Field label="Número de telefone"><Input required value={props.phone} onChange={(e) => props.setPhone(e.target.value)} placeholder="923 000 000" autoComplete="tel"/></Field>
               <Field label="Criar palavra-passe"><Input required minLength={8} type="password" value={props.password} onChange={(e) => props.setPassword(e.target.value)} placeholder="Mínimo de 8 caracteres" autoComplete="new-password"/></Field>
-              <p className="text-xs leading-relaxed text-slate-500">Ao criar a conta, aceitas os termos de utilização e a política de privacidade da Encontre+.</p>
+              <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-500"><input type="checkbox" required className="mt-0.5 size-4 rounded border-slate-300 accent-blue-700"/> <span>Li e aceito os termos de utilização e a política de privacidade da Encontre+.</span></label>
               <Button disabled={props.busy} className="h-12 w-full rounded-xl bg-blue-700 font-bold hover:bg-blue-800">{props.busy ? "A criar conta…" : "Criar conta gratuita"} <ArrowRight className="ml-2 size-4"/></Button>
               <button type="button" onClick={() => props.setMode("login")} className="w-full text-sm font-semibold text-blue-700">Já tens conta? Entrar</button>
             </form>
