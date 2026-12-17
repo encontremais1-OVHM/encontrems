@@ -32,7 +32,7 @@ export const Route = createFileRoute("/app")({
 type Mode = "checking" | "welcome" | "signup" | "otp" | "login" | "profile" | "app";
 type Tab = "home" | "communities" | "publish" | "messages" | "profile";
 
-const navItems: Array<{ id: Tab; label: string; icon: typeof Home }> = [
+const featureItems: Array<{ icon: LucideIcon; label: string }> = [\n  { icon: Users, label: "Comunidades" },\n  { icon: Store, label: "Negócios" },\n  { icon: Handshake, label: "Parcerias" },\n];\n\nconst navItems: Array<{ id: Tab; label: string; icon: LucideIcon }> = [
   { id: "home", label: "Início", icon: Home },
   { id: "communities", label: "Comunidades", icon: Users },
   { id: "publish", label: "Publicar", icon: Plus },
@@ -305,7 +305,7 @@ function AuthScreen(props: {
           <h1 className="mt-6 max-w-2xl text-5xl font-black leading-[1.08] tracking-tight text-[#102c5c]">Encontra pessoas. Descobre oportunidades. <span className="text-blue-700">Cresce em conjunto.</span></h1>
           <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-600">Entra em comunidades organizadas por setor, conhece comerciantes, encontra fornecedores e cria relações que podem transformar-se em negócios.</p>
           <div className="mt-9 grid max-w-xl grid-cols-3 gap-3">
-            {[[Users,"Comunidades"],[Store,"Negócios"],[Handshake,"Parcerias"]].map(([Icon,label]) => <div key={String(label)} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><Icon size={22} className="text-blue-700"/><p className="mt-3 text-sm font-bold text-slate-800">{label as string}</p></div>)}
+            {featureItems.map(({ icon: Icon, label }) => <div key={label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><Icon size={22} className="text-blue-700"/><p className="mt-3 text-sm font-bold text-slate-800">{label}</p></div>)}
           </div>
         </div>
         <div className="mx-auto w-full max-w-[440px] rounded-[28px] border border-slate-200 bg-white p-6 shadow-[0_24px_70px_-30px_rgba(16,44,92,.28)] sm:p-8">
