@@ -150,8 +150,8 @@ function MemberApp() {
   async function handleSignup(e: FormEvent) {
     e.preventDefault();
     const normalized = phoneDigits(phone);
-    if (!/^244\\d{9}$/.test(normalized)) { setError("Indica um número angolano válido, por exemplo 923 000 000."); return; }
-    if (!email.trim() || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email.trim())) { setError("Indica um endereço de e-mail válido."); return; }
+    if (!/^244\d{9}$/.test(normalized)) { setError("Indica um número angolano válido, por exemplo 923 000 000."); return; }
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(email.trim())) { setError("Indica um endereço de e-mail válido."); return; }
     if (password.length < 8) { setError("A palavra-passe deve ter pelo menos 8 caracteres."); return; }
     if (!acceptedTerms) { setError("Tens de aceitar os termos de utilização e a política de privacidade."); return; }
     setBusy(true); setError(""); setNotice("");
@@ -172,7 +172,7 @@ function MemberApp() {
 
   async function handleLogin(e: FormEvent) {
     e.preventDefault();
-    if (!email.trim() || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email.trim())) { setError("Indica um endereço de e-mail válido."); return; }
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(email.trim())) { setError("Indica um endereço de e-mail válido."); return; }
     setBusy(true); setError("");
     try {
       await signInWithEmailPassword(email, password);
@@ -245,7 +245,7 @@ function MemberApp() {
   if (mode === "checking") return <div className="flex min-h-screen items-center justify-center bg-slate-50"><div className="text-center"><div className="mx-auto size-10 animate-spin rounded-full border-4 border-blue-100 border-t-blue-700"/><p className="mt-4 text-sm text-slate-500">A preparar a tua Encontre+…</p></div></div>;
 
   if (mode !== "app") {
-    return <AuthScreen mode={mode} setMode={setMode} phone={phone} setPhone={setPhone} email={email} setEmail={setEmail} password={password} setPassword={setPassword} acceptedTerms={acceptedTerms} setAcceptedTerms={setAcceptedTerms} fullName={fullName} setFullName={setFullName} otp={otp} setOtp={setOtp} city={city} setCity={setCity} province={province} setProvince={setProvince} busy={busy} error={error} notice={notice} onSignup={handleSignup} onOtp={handleOtp} onLogin={handleLogin} onProfile={handleProfile}/>;
+    return <AuthScreen mode={mode} setMode={setMode} phone={phone} setPhone={setPhone} email={email} setEmail={setEmail} password={password} setPassword={setPassword} acceptedTerms={acceptedTerms} setAcceptedTerms={setAcceptedTerms} fullName={fullName} setFullName={setFullName} otp={otp} setOtp={setOtp} city={city} setCity={setCity} province={province} setProvince={setProvince} busy={busy} error={error} notice={notice} onSignup={handleSignup} onLogin={handleLogin} onProfile={handleProfile}/>;
   }
 
   const profile = bootstrap?.profile;
@@ -308,7 +308,7 @@ function AuthScreen(props: {
   mode: Exclude<Mode, "checking" | "app">; setMode: (mode: Mode) => void; phone: string; setPhone: (v: string) => void; email: string; setEmail: (v: string) => void;
   password: string; setPassword: (v: string) => void; acceptedTerms: boolean; setAcceptedTerms: (v: boolean) => void; fullName: string; setFullName: (v: string) => void;
   otp: string; setOtp: (v: string) => void; city: string; setCity: (v: string) => void; province: string; setProvince: (v: string) => void;
-  busy: boolean; error: string; notice: string; onSignup: (e: FormEvent) => void; onOtp: (e: FormEvent) => void;
+  busy: boolean; error: string; notice: string; onSignup: (e: FormEvent) => void;
   onLogin: (e: FormEvent) => void; onProfile: (e: FormEvent) => void;
 }) {
   const signup = props.mode === "signup";
