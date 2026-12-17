@@ -64,6 +64,7 @@ function MemberApp() {
   const [search, setSearch] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [fullName, setFullName] = useState("");
   const [otp, setOtp] = useState("");
   const [city, setCity] = useState("");
