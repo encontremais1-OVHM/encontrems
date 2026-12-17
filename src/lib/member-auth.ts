@@ -7,6 +7,7 @@ export interface MemberAuthUser {
   phone?: string;
   phone_confirmed_at?: string | null;
   email?: string;
+  email_confirmed_at?: string | null;
   user_metadata?: Record<string, unknown>;
 }
 
@@ -57,35 +58,32 @@ async function authRequest<T>(path: string, body?: unknown, token?: string): Pro
   return payload as T;
 }
 
-export async function signUpWithPhone(phoneDigits: string, password: string, fullName: string) {
-  const phone = `+${phoneDigits}`;
+export async function signUpWithEmail(email: string, phoneDigits: string, password: string, fullName: string) {
   const result = await authRequest<{ user: MemberAuthUser | null; session: MemberAuthSession | null }>("signup", {
-    phone,
+    email: email.trim().toLowerCase(),
     password,
-    data: { full_name: fullName },
+    data: { full_name: fullName, phone: `+${phoneDigits}` },
+    email_redirect_to: "https://encontre.digital/app",
   });
   if (result.session) saveSession(result.session);
-  if (result.session && !result.user?.phone_confirmed_at) {
-    clearMemberSession();
-    throw new Error("A confirmação de telefone está desativada no Supabase. Ativa a confirmação por SMS e configura um fornecedor de mensagens antes de abrir o registo.");
-  }
-  return { phone, needsOtp: !result.session, user: result.user };
+  return { needsEmailConfirmation: !result.session, user: result.user };
 }
 
-export async function verifyPhoneOtp(phoneDigits: string, token: string) {
-  const result = await authRequest<{ user: MemberAuthUser; session: MemberAuthSession }>("verify", {
-    type: "sms",
-    phone: `+${phoneDigits}`,
-    token: token.trim(),
-  });
-  if (!result.session?.access_token || !result.session.refresh_token) throw new Error("O código não gerou uma sessão válida.");
-  saveSession(result.session);
-  return result.user;
+export async function consumeEmailConfirmation(): Promise<boolean> {
+  if (typeof window === "undefined" || !window.location.hash) return false;
+  const params = new URLSearchParams(window.location.hash.slice(1));
+  const access_token = params.get("access_token");
+  const refresh_token = params.get("refresh_token");
+  if (!access_token || !refresh_token) return false;
+  const expiresIn = Number(params.get("expires_in") || 3600);
+  saveSession({ access_token, refresh_token, expires_at: Math.floor(Date.now() / 1000) + expiresIn });
+  window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+  return true;
 }
 
-export async function signInWithPhonePassword(phoneDigits: string, password: string) {
+export async function signInWithEmailPassword(email: string, password: string) {
   const result = await authRequest<MemberAuthSession>("token?grant_type=password", {
-    phone: `+${phoneDigits}`,
+    email: email.trim().toLowerCase(),
     password,
   });
   if (!result.access_token || !result.refresh_token) throw new Error("O Supabase não devolveu uma sessão válida.");
