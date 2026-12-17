@@ -109,6 +109,7 @@ async function handle(request) {
     const user = await authUser(request);
     if (!user || !user.phone || !user.phone_confirmed_at) return json(401, { message: "Confirma primeiro o teu número de telefone." });
     const body = await request.json().catch(() => ({}));
+    if (body.accepted_terms !== true) return json(422, { message: "É necessário aceitar os termos de utilização e a política de privacidade." });
     const fullName = String(body.full_name || "").trim().slice(0, 120);
     const city = String(body.city || "").trim().slice(0, 80);
     const province = String(body.province || "").trim().slice(0, 80);
