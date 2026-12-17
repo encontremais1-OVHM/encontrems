@@ -98,7 +98,17 @@ function MemberApp() {
           await refresh();
         } catch (e) {
           if (!alive) return;
-          if ((e as { code?: string }).code === "PROFILE_REQUIRED") setMode("profile");
+          if ((e as { code?: string }).code === "PROFILE_REQUIRED" && user.email_confirmed_at) {
+            try {
+              const metadata = user.user_metadata || {};
+              const profileName = String(metadata.full_name || "").trim();
+              const profilePhone = phoneDigits(String(metadata.phone || ""));
+              if (profileName.length >= 3 && /^244\d{9}$/.test(profilePhone)) {
+                await registerMemberProfile({ full_name: profileName, phone: profilePhone, city: "", province: "", accepted_terms: true });
+                await refresh();
+              } else setMode("profile");
+            } catch { setMode("profile"); }
+          } else if ((e as { code?: string }).code === "PROFILE_REQUIRED") setMode("profile");
           else { clearMemberSession(); setMode("welcome"); }
         }
       } catch {
