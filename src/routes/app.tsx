@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ANGOLA_PROVINCES } from "@/lib/angola";
-import { clearMemberSession, getMemberAuthUser, signInWithPhonePassword, signOutMember, signUpWithPhone, verifyPhoneOtp } from "@/lib/member-auth";
+import { clearMemberSession, getMemberAuthUser, consumeEmailConfirmation, signInWithEmailPassword, signOutMember, signUpWithEmail } from "@/lib/member-auth";
 import {
   getConversations, getMessages, getPlatformBootstrap, joinCommunity, publishCommunityPost,
   registerMemberProfile, sendPlatformMessage, startConversation,
@@ -63,6 +63,7 @@ function MemberApp() {
   const [messages, setMessages] = useState<PlatformMessage[]>([]);
   const [search, setSearch] = useState("");
   const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [fullName, setFullName] = useState("");
@@ -89,6 +90,7 @@ function MemberApp() {
     let alive = true;
     (async () => {
       try {
+        await consumeEmailConfirmation();
         const user = await getMemberAuthUser();
         if (!alive) return;
         if (!user) { const auth = new URLSearchParams(window.location.search).get("auth"); setMode(auth === "signup" ? "signup" : auth === "login" ? "login" : "welcome"); return; }
@@ -148,38 +150,32 @@ function MemberApp() {
   async function handleSignup(e: FormEvent) {
     e.preventDefault();
     const normalized = phoneDigits(phone);
-    if (!/^244\d{9}$/.test(normalized)) { setError("Indica um número angolano válido, por exemplo 923 000 000."); return; }
+    if (!/^244\\d{9}$/.test(normalized)) { setError("Indica um número angolano válido, por exemplo 923 000 000."); return; }
+    if (!email.trim() || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email.trim())) { setError("Indica um endereço de e-mail válido."); return; }
     if (password.length < 8) { setError("A palavra-passe deve ter pelo menos 8 caracteres."); return; }
     if (!acceptedTerms) { setError("Tens de aceitar os termos de utilização e a política de privacidade."); return; }
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setNotice("");
     try {
-      const result = await signUpWithPhone(normalized, password, fullName.trim());
+      const result = await signUpWithEmail(email, normalized, password, fullName.trim());
       setPhone(normalized);
-      setMode(result.needsOtp ? "otp" : "profile");
-      if (!result.needsOtp) setNotice("Conta criada. Vamos completar o teu perfil.");
+      if (result.needsEmailConfirmation) {
+        setMode("otp");
+        setNotice("Enviámos um link de confirmação para o teu e-mail. Abre a mensagem e confirma a conta. Depois serás encaminhado para o teu painel.");
+      } else {
+        setMode("profile");
+        setNotice("Conta criada. Vamos completar o teu perfil.");
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Não foi possível criar a conta.");
     } finally { setBusy(false); }
   }
 
-  async function handleOtp(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true); setError("");
-    try {
-      await verifyPhoneOtp(phoneDigits(phone), otp);
-      setMode("profile");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Código de confirmação inválido.");
-    } finally { setBusy(false); }
-  }
-
   async function handleLogin(e: FormEvent) {
     e.preventDefault();
-    const normalized = phoneDigits(phone);
-    if (!/^244\d{9}$/.test(normalized)) { setError("Indica um número angolano válido."); return; }
+    if (!email.trim() || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email.trim())) { setError("Indica um endereço de e-mail válido."); return; }
     setBusy(true); setError("");
     try {
-      await signInWithPhonePassword(normalized, password);
+      await signInWithEmailPassword(email, password);
       try { await refresh(); }
       catch (e) {
         if ((e as { code?: string }).code === "PROFILE_REQUIRED") setMode("profile");
@@ -194,7 +190,7 @@ function MemberApp() {
     e.preventDefault();
     if (!acceptedTerms) { setError("Tens de aceitar os termos de utilização e a política de privacidade."); return; }
     await run(async () => {
-      await registerMemberProfile({ full_name: fullName.trim(), city: city.trim(), province, accepted_terms: true });
+      await registerMemberProfile({ full_name: fullName.trim(), phone: phoneDigits(phone), city: city.trim(), province, accepted_terms: true });
       await refresh();
     }, "Perfil criado com sucesso.");
   }
@@ -249,7 +245,7 @@ function MemberApp() {
   if (mode === "checking") return <div className="flex min-h-screen items-center justify-center bg-slate-50"><div className="text-center"><div className="mx-auto size-10 animate-spin rounded-full border-4 border-blue-100 border-t-blue-700"/><p className="mt-4 text-sm text-slate-500">A preparar a tua Encontre+…</p></div></div>;
 
   if (mode !== "app") {
-    return <AuthScreen mode={mode} setMode={setMode} phone={phone} setPhone={setPhone} password={password} setPassword={setPassword} acceptedTerms={acceptedTerms} setAcceptedTerms={setAcceptedTerms} fullName={fullName} setFullName={setFullName} otp={otp} setOtp={setOtp} city={city} setCity={setCity} province={province} setProvince={setProvince} busy={busy} error={error} notice={notice} onSignup={handleSignup} onOtp={handleOtp} onLogin={handleLogin} onProfile={handleProfile}/>;
+    return <AuthScreen mode={mode} setMode={setMode} phone={phone} setPhone={setPhone} email={email} setEmail={setEmail} password={password} setPassword={setPassword} acceptedTerms={acceptedTerms} setAcceptedTerms={setAcceptedTerms} fullName={fullName} setFullName={setFullName} otp={otp} setOtp={setOtp} city={city} setCity={setCity} province={province} setProvince={setProvince} busy={busy} error={error} notice={notice} onSignup={handleSignup} onOtp={handleOtp} onLogin={handleLogin} onProfile={handleProfile}/>;
   }
 
   const profile = bootstrap?.profile;
@@ -309,7 +305,7 @@ function MemberApp() {
 }
 
 function AuthScreen(props: {
-  mode: Exclude<Mode, "checking" | "app">; setMode: (mode: Mode) => void; phone: string; setPhone: (v: string) => void;
+  mode: Exclude<Mode, "checking" | "app">; setMode: (mode: Mode) => void; phone: string; setPhone: (v: string) => void; email: string; setEmail: (v: string) => void;
   password: string; setPassword: (v: string) => void; acceptedTerms: boolean; setAcceptedTerms: (v: boolean) => void; fullName: string; setFullName: (v: string) => void;
   otp: string; setOtp: (v: string) => void; city: string; setCity: (v: string) => void; province: string; setProvince: (v: string) => void;
   busy: boolean; error: string; notice: string; onSignup: (e: FormEvent) => void; onOtp: (e: FormEvent) => void;
@@ -334,9 +330,9 @@ function AuthScreen(props: {
         <div className="mx-auto w-full max-w-[440px] rounded-[28px] border border-slate-200 bg-white p-6 shadow-[0_24px_70px_-30px_rgba(16,44,92,.28)] sm:p-8">
           <div className="mb-7 lg:hidden"><Brand/></div>
           <div className="mb-6">
-            <p className="text-xs font-bold uppercase tracking-[.15em] text-orange-500">{profile ? "Quase a terminar" : otp ? "Verificação de segurança" : "Bem-vindo à Encontre+"}</p>
-            <h2 className="mt-2 text-2xl font-black text-[#102c5c]">{profile ? "Completa o teu perfil" : otp ? "Confirma o teu telefone" : login ? "Entrar na tua conta" : signup ? "Criar a minha conta" : "Faz parte da Encontre+"}</h2>
-            <p className="mt-2 text-sm leading-relaxed text-slate-500">{profile ? "Confirma o teu nome e indica a tua localização para te aproximarmos de oportunidades relevantes." : otp ? "Enviámos um código para o número indicado. Introduz os 6 dígitos para confirmar a conta." : login ? "Acede às tuas comunidades, conversas e oportunidades." : "Cria uma conta gratuita e começa a descobrir comunidades e pessoas."}</p>
+            <p className="text-xs font-bold uppercase tracking-[.15em] text-orange-500">{profile ? "Quase a terminar" : otp ? "Confirmação por e-mail" : "Bem-vindo à Encontre+"}</p>
+            <h2 className="mt-2 text-2xl font-black text-[#102c5c]">{profile ? "Completa o teu perfil" : otp ? "Confirma o teu e-mail" : login ? "Entrar na tua conta" : signup ? "Criar a minha conta" : "Faz parte da Encontre+"}</h2>
+            <p className="mt-2 text-sm leading-relaxed text-slate-500">{profile ? "Confirma o teu nome e indica a tua localização para te aproximarmos de oportunidades relevantes." : otp ? "Enviámos um link para o endereço indicado. Abre o teu e-mail e clica no link para activar a conta. Depois volta aqui para entrar." : login ? "Acede às tuas comunidades, conversas e oportunidades." : "Cria uma conta gratuita e começa a descobrir comunidades e pessoas."}</p>
           </div>
           {props.error && <Notice tone="error">{props.error}</Notice>}
           {props.notice && <Notice tone="success">{props.notice}</Notice>}
@@ -349,11 +345,10 @@ function AuthScreen(props: {
               <Button disabled={props.busy} className="h-12 w-full rounded-xl bg-blue-700 font-bold hover:bg-blue-800">{props.busy ? "A guardar…" : "Concluir e entrar"} <ArrowRight className="ml-2 size-4"/></Button>
             </form>
           ) : otp ? (
-            <form onSubmit={props.onOtp} className="space-y-4">
-              <Field label="Código de confirmação"><Input required inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={props.otp} onChange={(e) => props.setOtp(e.target.value.replace(/\D/g, "").slice(0,6))} placeholder="000000" className="h-14 text-center text-2xl tracking-[.4em]"/></Field>
-              <Button disabled={props.busy || props.otp.length !== 6} className="h-12 w-full rounded-xl bg-blue-700 font-bold hover:bg-blue-800">{props.busy ? "A confirmar…" : "Confirmar telefone"}</Button>
-              <button type="button" onClick={() => props.setMode("signup")} className="w-full text-sm font-semibold text-blue-700">Voltar e corrigir os dados</button>
-            </form>
+            <div className="space-y-4">
+              <div className="rounded-xl bg-blue-50 p-4 text-sm leading-relaxed text-blue-900">Confirma o endereço de e-mail através do link que enviámos. Se não encontrares a mensagem, verifica também a pasta de spam ou correio não solicitado.</div>
+              <Button onClick={() => props.setMode("login")} className="h-12 w-full rounded-xl bg-blue-700 font-bold hover:bg-blue-800">Já confirmei — entrar</Button>
+              <button type="button" onClick={() => props.setMode("signup")} className="w-full text-sm font-semibold text-blue-700">Voltar ao registo</button>
           ) : login ? (
             <form onSubmit={props.onLogin} className="space-y-4">
               <Field label="Número de telefone"><Input required value={props.phone} onChange={(e) => props.setPhone(e.target.value)} placeholder="923 000 000" autoComplete="tel"/></Field>
@@ -374,7 +369,7 @@ function AuthScreen(props: {
             <div className="space-y-3">
               <Button onClick={() => props.setMode("signup")} className="h-12 w-full rounded-xl bg-orange-500 font-bold text-white hover:bg-orange-600">Criar conta gratuita <ArrowRight className="ml-2 size-4"/></Button>
               <Button onClick={() => props.setMode("login")} variant="outline" className="h-12 w-full rounded-xl border-slate-200 font-bold text-slate-800">Já tenho conta</Button>
-              <div className="mt-5 flex items-center justify-center gap-2 text-xs text-slate-400"><ShieldCheck size={15}/> A tua conta é protegida pelo Supabase Auth</div>
+              <div className="mt-5 flex items-center justify-center gap-2 text-xs text-slate-400"><ShieldCheck size={15}/> A tua conta é protegida pelo Supabase Auth e confirmada por e-mail</div>
             </div>
           )}
         </div>
