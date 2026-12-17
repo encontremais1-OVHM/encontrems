@@ -36,7 +36,7 @@ export function PublicHeader() {
             <Link to="/comunidades">Explorar comunidades</Link>
           </Button>
           <Button asChild className="font-semibold">
-            <Link to="/inscricao">Inscrever-me</Link>
+            <Link to="/app">Criar conta / Entrar</Link>
           </Button>
 
           <Sheet open={open} onOpenChange={setOpen}>
@@ -50,7 +50,7 @@ export function PublicHeader() {
               <nav className="mt-10 flex flex-col gap-1" aria-label="Menu">
                 {[
                   { to: "/comunidades", label: "Explorar comunidades" },
-                  { to: "/inscricao", label: "Inscrever-me" },
+                  { to: "/app", label: "Criar conta / Entrar" },
                   { to: "/inscricao/estado", label: "Consultar inscrição" },
                 ].map((item) => (
                   <Link
