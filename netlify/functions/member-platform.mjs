@@ -113,8 +113,8 @@ async function handle(request) {
     const fullName = String(body.full_name || "").trim().slice(0, 120);
     const city = String(body.city || "").trim().slice(0, 80);
     const province = String(body.province || "").trim().slice(0, 80);
-    const phone = digits(user.phone);
-    if (fullName.length < 3 || !/^244\d{9}$/.test(phone)) return json(422, { message: "Indica o nome completo e um número angolano confirmado." });
+    const phone = digits(body.phone || user.user_metadata?.phone || "");
+    if (fullName.length < 3 || !/^244\d{9}$/.test(phone)) return json(422, { message: "Indica o nome completo e um número de WhatsApp angolano válido." });
 
     const existing = await db("members?select=id,auth_user_id,phone_e164&phone_e164=eq." + enc(phone) + "&limit=1");
     let member;
