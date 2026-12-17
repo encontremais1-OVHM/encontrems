@@ -54,7 +54,7 @@ A função `/.netlify/functions/member-platform` valida o access token através 
 - SPA e URL fixo não são mecanismos de segurança por si só; a segurança depende da validação do JWT, autorização server-side, RLS e segredos apenas no servidor.
 - O painel não usa o perfil de utilizador editável no JWT para atribuir privilégios.
 - A sessão do membro é guardada no armazenamento local do browser; para uma futura versão reforçada, migrar para cookies HttpOnly/SameSite geridos por servidor.
-- O fluxo inicial de mensagens usa atualização por pedido; realtime/push, anexos, comentários visíveis no feed e recuperação de palavra-passe ainda precisam de iteração.
+- As conversas atualizam mensagens a cada 5 segundos enquanto abertas e renovam a lista de conversas a cada 10 segundos; realtime/push, anexos, comentários visíveis no feed e recuperação de palavra-passe ainda precisam de iteração.
 - O alerta Supabase para `pg_net` no schema `public` foi mantido por poder estar ligado a tarefas existentes; não mover sem auditar essas dependências.
 
 ## Publicação
