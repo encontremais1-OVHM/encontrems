@@ -163,7 +163,7 @@ function MemberApp() {
     e.preventDefault();
     const normalized = phoneDigits(phone);
     if (!/^244\d{9}$/.test(normalized)) { setError("Indica um número angolano válido, por exemplo 923 000 000."); return; }
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(email.trim())) { setError("Indica um endereço de e-mail válido."); return; }
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError("Indica um endereço de e-mail válido."); return; }
     if (password.length < 8) { setError("A palavra-passe deve ter pelo menos 8 caracteres."); return; }
     if (!acceptedTerms) { setError("Tens de aceitar os termos de utilização e a política de privacidade."); return; }
     setBusy(true); setError(""); setNotice("");
@@ -184,7 +184,7 @@ function MemberApp() {
 
   async function handleLogin(e: FormEvent) {
     e.preventDefault();
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(email.trim())) { setError("Indica um endereço de e-mail válido."); return; }
+    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError("Indica um endereço de e-mail válido."); return; }
     setBusy(true); setError("");
     try {
       await signInWithEmailPassword(email, password);
