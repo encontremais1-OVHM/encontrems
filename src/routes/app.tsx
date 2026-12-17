@@ -134,7 +134,7 @@ function MemberApp() {
     e.preventDefault();
     const normalized = phoneDigits(phone);
     if (!/^244\d{9}$/.test(normalized)) { setError("Indica um número angolano válido, por exemplo 923 000 000."); return; }
-    if (password.length < 8) { setError("A palavra-passe deve ter pelo menos 8 caracteres."); return; }
+    if (password.length < 8) { setError("A palavra-passe deve ter pelo menos 8 caracteres."); return; }\n    if (!acceptedTerms) { setError("Tens de aceitar os termos de utilização e a política de privacidade."); return; }
     setBusy(true); setError("");
     try {
       const result = await signUpWithPhone(normalized, password, fullName.trim());
@@ -177,7 +177,7 @@ function MemberApp() {
   async function handleProfile(e: FormEvent) {
     e.preventDefault();
     await run(async () => {
-      await registerMemberProfile({ full_name: fullName.trim(), city: city.trim(), province });
+      await registerMemberProfile({ full_name: fullName.trim(), city: city.trim(), province, accepted_terms: true });
       await refresh();
     }, "Perfil criado com sucesso.");
   }
@@ -232,7 +232,7 @@ function MemberApp() {
   if (mode === "checking") return <div className="flex min-h-screen items-center justify-center bg-slate-50"><div className="text-center"><div className="mx-auto size-10 animate-spin rounded-full border-4 border-blue-100 border-t-blue-700"/><p className="mt-4 text-sm text-slate-500">A preparar a tua Encontre+…</p></div></div>;
 
   if (mode !== "app") {
-    return <AuthScreen mode={mode} setMode={setMode} phone={phone} setPhone={setPhone} password={password} setPassword={setPassword} fullName={fullName} setFullName={setFullName} otp={otp} setOtp={setOtp} city={city} setCity={setCity} province={province} setProvince={setProvince} busy={busy} error={error} notice={notice} onSignup={handleSignup} onOtp={handleOtp} onLogin={handleLogin} onProfile={handleProfile}/>;
+    return <AuthScreen mode={mode} setMode={setMode} phone={phone} setPhone={setPhone} password={password} setPassword={setPassword} acceptedTerms={acceptedTerms} setAcceptedTerms={setAcceptedTerms} fullName={fullName} setFullName={setFullName} otp={otp} setOtp={setOtp} city={city} setCity={setCity} province={province} setProvince={setProvince} busy={busy} error={error} notice={notice} onSignup={handleSignup} onOtp={handleOtp} onLogin={handleLogin} onProfile={handleProfile}/>;
   }
 
   const profile = bootstrap?.profile;
@@ -293,7 +293,7 @@ function MemberApp() {
 
 function AuthScreen(props: {
   mode: Exclude<Mode, "checking" | "app">; setMode: (mode: Mode) => void; phone: string; setPhone: (v: string) => void;
-  password: string; setPassword: (v: string) => void; fullName: string; setFullName: (v: string) => void;
+  password: string; setPassword: (v: string) => void; acceptedTerms: boolean; setAcceptedTerms: (v: boolean) => void; fullName: string; setFullName: (v: string) => void;
   otp: string; setOtp: (v: string) => void; city: string; setCity: (v: string) => void; province: string; setProvince: (v: string) => void;
   busy: boolean; error: string; notice: string; onSignup: (e: FormEvent) => void; onOtp: (e: FormEvent) => void;
   onLogin: (e: FormEvent) => void; onProfile: (e: FormEvent) => void;
@@ -348,7 +348,7 @@ function AuthScreen(props: {
               <Field label="Nome completo"><Input required minLength={3} value={props.fullName} onChange={(e) => props.setFullName(e.target.value)} placeholder="Como te chamas?" autoComplete="name"/></Field>
               <Field label="Número de telefone"><Input required value={props.phone} onChange={(e) => props.setPhone(e.target.value)} placeholder="923 000 000" autoComplete="tel"/></Field>
               <Field label="Criar palavra-passe"><Input required minLength={8} type="password" value={props.password} onChange={(e) => props.setPassword(e.target.value)} placeholder="Mínimo de 8 caracteres" autoComplete="new-password"/></Field>
-              <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-500"><input type="checkbox" required className="mt-0.5 size-4 rounded border-slate-300 accent-blue-700"/> <span>Li e aceito os termos de utilização e a política de privacidade da Encontre+.</span></label>
+              <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-500"><input type="checkbox" required checked={props.acceptedTerms} onChange={(e) => props.setAcceptedTerms(e.target.checked)} className="mt-0.5 size-4 rounded border-slate-300 accent-blue-700"/> <span>Li e aceito os termos de utilização e a política de privacidade da Encontre+.</span></label>
               <Button disabled={props.busy} className="h-12 w-full rounded-xl bg-blue-700 font-bold hover:bg-blue-800">{props.busy ? "A criar conta…" : "Criar conta gratuita"} <ArrowRight className="ml-2 size-4"/></Button>
               <button type="button" onClick={() => props.setMode("login")} className="w-full text-sm font-semibold text-blue-700">Já tens conta? Entrar</button>
             </form>
