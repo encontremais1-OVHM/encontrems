@@ -109,10 +109,24 @@ function MemberApp() {
   useEffect(() => {
     if (!activeConversation || mode !== "app") return;
     let alive = true;
-    getMessages(activeConversation).then((result) => { if (alive) setMessages(result.messages); })
-      .catch((e) => { if (alive) setError(e instanceof Error ? e.message : "Não foi possível carregar as mensagens."); });
-    return () => { alive = false; };
+    const loadMessages = () => {
+      getMessages(activeConversation).then((result) => { if (alive) setMessages(result.messages); })
+        .catch((e) => { if (alive) setError(e instanceof Error ? e.message : "Não foi possível carregar as mensagens."); });
+    };
+    loadMessages();
+    const interval = window.setInterval(loadMessages, 5000);
+    return () => { alive = false; window.clearInterval(interval); };
   }, [activeConversation, mode]);
+
+  useEffect(() => {
+    if (tab !== "messages" || mode !== "app") return;
+    let alive = true;
+    const loadConversations = () => {
+      getConversations().then((result) => { if (alive) setConversations(result.conversations); }).catch(() => undefined);
+    };
+    const interval = window.setInterval(loadConversations, 10000);
+    return () => { alive = false; window.clearInterval(interval); };
+  }, [tab, mode]);
 
   const joined = useMemo(() => bootstrap?.communities.filter((community) => community.membership?.status === "active") ?? [], [bootstrap]);
   const filteredCommunities = useMemo(() => {
