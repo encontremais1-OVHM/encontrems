@@ -44,14 +44,14 @@ async function authUser(request) {
 }
 
 async function memberFor(user) {
-  if (!user?.id || !user.phone || !user.phone_confirmed_at) return null;
+  if (!user?.id || (!user.phone_confirmed_at && !user.email_confirmed_at)) return null;
   const rows = await db("members?select=id,auth_user_id,full_name,phone,phone_e164,email,city,province,status&auth_user_id=eq." + enc(user.id) + "&limit=1");
   return rows[0] || null;
 }
 
 async function requireMember(request) {
   const user = await authUser(request);
-  if (!user || !user.phone_confirmed_at) return { error: json(401, { message: "Inicia sessão com um número de telefone confirmado." }) };
+  if (!user || (!user.phone_confirmed_at && !user.email_confirmed_at)) return { error: json(401, { message: "Confirma o teu e-mail antes de entrar na Encontre+." }) };
   const member = await memberFor(user);
   if (!member) return { error: json(409, { code: "PROFILE_REQUIRED", message: "Conclui a criação do teu perfil para continuar." }), user };
   if (["blocked", "suspended"].includes(member.status)) return { error: json(403, { message: "Esta conta está temporariamente sem acesso. Contacta a equipa Encontre+." }) };
@@ -107,7 +107,7 @@ async function handle(request) {
 
   if (action === "register-profile" && method === "POST") {
     const user = await authUser(request);
-    if (!user || !user.phone || !user.phone_confirmed_at) return json(401, { message: "Confirma primeiro o teu número de telefone." });
+    if (!user || !user.email || !user.email_confirmed_at) return json(401, { message: "Confirma primeiro o teu endereço de e-mail." });
     const body = await request.json().catch(() => ({}));
     if (body.accepted_terms !== true) return json(422, { message: "É necessário aceitar os termos de utilização e a política de privacidade." });
     const fullName = String(body.full_name || "").trim().slice(0, 120);
@@ -130,7 +130,7 @@ async function handle(request) {
       const created = await db("members", {
         method: "POST",
         body: JSON.stringify([{
-          auth_user_id: user.id, full_name: fullName, phone: user.phone, phone_e164: phone,
+          auth_user_id: user.id, full_name: fullName, phone: "+" + phone, phone_e164: phone,
           email: user.email || null, city: city || null, province: province || null,
           country: "Angola", status: "active", registration_source: "platform",
           terms_accepted_at: new Date().toISOString(), privacy_consent_at: new Date().toISOString(),
