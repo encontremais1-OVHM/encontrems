@@ -2,7 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   ArrowRight,
-  ArrowUpRight,
   BellRing,
   Building2,
   Clock3,
@@ -18,7 +17,6 @@ import {
   UsersRound,
 } from "lucide-react";
 
-import { CommunityCatalog } from "@/components/public/CommunityCatalog";
 import { HeroColumns } from "@/components/public/HeroColumns";
 import { PublicFooter } from "@/components/public/PublicFooter";
 import { PublicHeader } from "@/components/public/PublicHeader";
@@ -133,7 +131,7 @@ function Home() {
                   </Link>
                 </Button>
                 <Button size="lg" variant="outline" asChild className="h-12 px-7 text-base font-semibold">
-                  <Link to="/inscricao">Fazer parte da comunidade</Link>
+                  <Link to="/app?auth=signup">Inscrever-me</Link>
                 </Button>
               </div>
 
@@ -291,31 +289,6 @@ function Home() {
           </div>
         </section>
 
-        {/* Explorar comunidades */}
-        <section className="border-t bg-muted/40" aria-labelledby="explorar">
-          <div className="mx-auto max-w-6xl px-5 py-16 sm:py-20">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-              <div className="max-w-xl">
-                <p className="text-xs font-bold uppercase tracking-[0.14em] text-brand-teal">Explorar comunidades</p>
-                <h2 id="explorar" className="mt-2 text-3xl font-black text-foreground sm:text-4xl">
-                  Encontre o seu lugar
-                </h2>
-                <p className="mt-3 text-muted-foreground">
-                  Cada comunidade reúne subgrupos dedicados a uma actividade. Conheça-os antes de entrar.
-                </p>
-              </div>
-              <Button variant="ghost" asChild className="self-start font-semibold text-primary sm:self-auto">
-                <Link to="/comunidades">
-                  Ver todas <ArrowRight />
-                </Link>
-              </Button>
-            </div>
-            <div className="mt-10">
-              <CommunityCatalog limit={3} />
-            </div>
-          </div>
-        </section>
-
         {/* Como funciona */}
         <section className="mx-auto max-w-6xl px-5 py-16 sm:py-20" aria-labelledby="como-funciona">
           <p className="text-xs font-bold uppercase tracking-[0.14em] text-brand-teal">Como funciona</p>
@@ -353,9 +326,14 @@ function Home() {
                 Renovação: <span className="font-bold tabular">{formatKz(plan.renewalPriceKz)}</span> a cada{" "}
                 {plan.durationDays} dias
               </p>
-              <Button asChild className="mt-6 w-full font-semibold">
-                <Link to="/inscricao">Inscrever-me</Link>
-              </Button>
+              <div className="mt-6 grid grid-cols-2 gap-3">
+                <Button asChild className="w-full font-semibold">
+                  <Link to="/app?auth=signup">Criar conta</Link>
+                </Button>
+                <Button asChild variant="outline" className="w-full font-semibold">
+                  <Link to="/app?auth=login">Entrar</Link>
+                </Button>
+              </div>
             </div>
 
             <div>
@@ -410,7 +388,10 @@ function Home() {
             </div>
             <div className="flex flex-col gap-3 sm:flex-row">
               <Button size="lg" variant="secondary" asChild className="font-semibold">
-                <Link to="/inscricao">Inscrever-me</Link>
+                <Link to="/app?auth=signup">Criar conta</Link>
+              </Button>
+              <Button size="lg" variant="outline" asChild className="font-semibold border-primary-foreground/40 bg-transparent text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground">
+                <Link to="/app?auth=login">Entrar</Link>
               </Button>
               <Button
                 size="lg"
