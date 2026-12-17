@@ -91,7 +91,7 @@ function MemberApp() {
       try {
         const user = await getMemberAuthUser();
         if (!alive) return;
-        if (!user) { setMode("welcome"); return; }
+        if (!user) { const auth = new URLSearchParams(window.location.search).get("auth"); setMode(auth === "signup" ? "signup" : auth === "login" ? "login" : "welcome"); return; }
         try {
           await refresh();
         } catch (e) {
