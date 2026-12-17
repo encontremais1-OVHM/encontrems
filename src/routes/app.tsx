@@ -349,9 +349,10 @@ function AuthScreen(props: {
               <div className="rounded-xl bg-blue-50 p-4 text-sm leading-relaxed text-blue-900">Confirma o endereço de e-mail através do link que enviámos. Se não encontrares a mensagem, verifica também a pasta de spam ou correio não solicitado.</div>
               <Button onClick={() => props.setMode("login")} className="h-12 w-full rounded-xl bg-blue-700 font-bold hover:bg-blue-800">Já confirmei — entrar</Button>
               <button type="button" onClick={() => props.setMode("signup")} className="w-full text-sm font-semibold text-blue-700">Voltar ao registo</button>
+            </div>
           ) : login ? (
             <form onSubmit={props.onLogin} className="space-y-4">
-              <Field label="Número de telefone"><Input required value={props.phone} onChange={(e) => props.setPhone(e.target.value)} placeholder="923 000 000" autoComplete="tel"/></Field>
+              <Field label="Endereço de e-mail"><Input required type="email" value={props.email} onChange={(e) => props.setEmail(e.target.value)} placeholder="nome@exemplo.com" autoComplete="email"/></Field>
               <Field label="Palavra-passe"><Input required type="password" value={props.password} onChange={(e) => props.setPassword(e.target.value)} placeholder="A tua palavra-passe" autoComplete="current-password"/></Field>
               <Button disabled={props.busy} className="h-12 w-full rounded-xl bg-blue-700 font-bold hover:bg-blue-800">{props.busy ? "A entrar…" : "Entrar"}</Button>
               <button type="button" onClick={() => props.setMode("signup")} className="w-full text-sm font-semibold text-blue-700">Ainda não tens conta? Criar conta</button>
@@ -359,7 +360,8 @@ function AuthScreen(props: {
           ) : signup ? (
             <form onSubmit={props.onSignup} className="space-y-4">
               <Field label="Nome completo"><Input required minLength={3} value={props.fullName} onChange={(e) => props.setFullName(e.target.value)} placeholder="Como te chamas?" autoComplete="name"/></Field>
-              <Field label="Número de telefone"><Input required value={props.phone} onChange={(e) => props.setPhone(e.target.value)} placeholder="923 000 000" autoComplete="tel"/></Field>
+              <Field label="Endereço de e-mail"><Input required type="email" value={props.email} onChange={(e) => props.setEmail(e.target.value)} placeholder="nome@exemplo.com" autoComplete="email"/></Field>
+              <Field label="Número de WhatsApp"><Input required value={props.phone} onChange={(e) => props.setPhone(e.target.value)} placeholder="923 000 000" autoComplete="tel"/></Field>
               <Field label="Criar palavra-passe"><Input required minLength={8} type="password" value={props.password} onChange={(e) => props.setPassword(e.target.value)} placeholder="Mínimo de 8 caracteres" autoComplete="new-password"/></Field>
               <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-500"><input type="checkbox" required checked={props.acceptedTerms} onChange={(e) => props.setAcceptedTerms(e.target.checked)} className="mt-0.5 size-4 rounded border-slate-300 accent-blue-700"/> <span>Li e aceito os termos de utilização e a política de privacidade da Encontre+.</span></label>
               <Button disabled={props.busy} className="h-12 w-full rounded-xl bg-blue-700 font-bold hover:bg-blue-800">{props.busy ? "A criar conta…" : "Criar conta gratuita"} <ArrowRight className="ml-2 size-4"/></Button>
