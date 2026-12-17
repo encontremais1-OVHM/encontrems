@@ -178,6 +178,7 @@ function MemberApp() {
 
   async function handleProfile(e: FormEvent) {
     e.preventDefault();
+    if (!acceptedTerms) { setError("Tens de aceitar os termos de utilização e a política de privacidade."); return; }
     await run(async () => {
       await registerMemberProfile({ full_name: fullName.trim(), city: city.trim(), province, accepted_terms: true });
       await refresh();
@@ -330,6 +331,7 @@ function AuthScreen(props: {
               <Field label="Nome completo"><Input required minLength={3} value={props.fullName} onChange={(e) => props.setFullName(e.target.value)} placeholder="O teu nome completo"/></Field>
               <Field label="Província"><select required value={props.province} onChange={(e) => props.setProvince(e.target.value)} className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm"><option value="">Seleciona a província</option>{ANGOLA_PROVINCES.map((item) => <option key={item} value={item}>{item}</option>)}</select></Field>
               <Field label="Cidade / Município"><Input required value={props.city} onChange={(e) => props.setCity(e.target.value)} placeholder="Ex.: Luanda, Viana"/></Field>
+              <label className="flex items-start gap-2 text-xs leading-relaxed text-slate-500"><input type="checkbox" required checked={props.acceptedTerms} onChange={(e) => props.setAcceptedTerms(e.target.checked)} className="mt-0.5 size-4 rounded border-slate-300 accent-blue-700"/> <span>Li e aceito os termos de utilização e a política de privacidade da Encontre+.</span></label>
               <Button disabled={props.busy} className="h-12 w-full rounded-xl bg-blue-700 font-bold hover:bg-blue-800">{props.busy ? "A guardar…" : "Concluir e entrar"} <ArrowRight className="ml-2 size-4"/></Button>
             </form>
           ) : otp ? (
