@@ -59,7 +59,7 @@ async function authRequest<T>(path: string, body?: unknown, token?: string): Pro
 }
 
 export async function signUpWithEmail(email: string, phoneDigits: string, password: string, fullName: string) {
-  const result = await authRequest<{ user: MemberAuthUser | null; session: MemberAuthSession | null }>("signup", {
+  const result = await authRequest<{ user: MemberAuthUser | null; session: MemberAuthSession | null }>("signup?redirect_to=" + encodeURIComponent("https://encontre.digital/app"), {
     email: email.trim().toLowerCase(),
     password,
     data: { full_name: fullName, phone: `+${phoneDigits}` },
